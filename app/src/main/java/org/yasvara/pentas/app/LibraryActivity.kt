@@ -95,10 +95,10 @@ import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
 import org.yasvara.pentas.cache.AppIconCache
 import org.yasvara.pentas.cache.BannerBitmapCache
-import org.yasvara.pentas.data.AppClassifier
+import org.yasvara.pentas.data.AppKind
+import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.PerAppSettingStore
-import org.yasvara.pentas.data.SystemSettings
 import org.yasvara.pentas.data.banner.BannerSource
 import org.yasvara.pentas.data.banner.GameBannerRepository
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
@@ -129,7 +129,7 @@ class LibraryActivity : ComponentActivity() {
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface LibraryDeps {
-    fun system(): SystemSettings
+    fun appLists(): AppLists
     fun settings(): AppSettings
     fun apps(): InstalledAppsRepository
     fun banners(): GameBannerRepository
@@ -151,7 +151,6 @@ private data class GameEntry(
 
 private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
     val pm = ctx.packageManager
-    val system = deps.system()
     val perApp = deps.perApp()
     val icons = deps.icons()
     val livePkg = Settings.System.getString(ctx.contentResolver, SessionService.KEY_SESSION_LIVE).orEmpty()
@@ -165,13 +164,7 @@ private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
         }
     }
 
-    val detected = if (!system.autoGameDetect) emptyList() else {
-        pm.getInstalledApplications(0)
-            .filter { AppClassifier.isGame(it) && pm.getLaunchIntentForPackage(it.packageName) != null }
-            .map { it.packageName }
-    }
-
-    return (system.games + detected).distinct()
+    return deps.appLists().games()
         .mapNotNull { pkg ->
             val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
             val name = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(pkg)
@@ -852,7 +845,7 @@ private fun AddGameSheet(deps: LibraryDeps, existing: Set<String>, onDone: () ->
                     }
                     Row(
                         Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp))
-                            .clickable { deps.system().addGame(app.packageName); onDone() }
+                            .clickable { deps.appLists().setKind(app.packageName, AppKind.GAME); onDone() }
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),

@@ -55,9 +55,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import org.yasvara.pentas.charging.ChargingProfileRepository
-import org.yasvara.pentas.data.AppClassifier
+import org.yasvara.pentas.data.AppKind
+import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.PerAppSettingStore
-import org.yasvara.pentas.data.SystemSettings
 import org.yasvara.pentas.kelir.Kelir
 import org.yasvara.pentas.thermal.PerfTuner
 import org.yasvara.pentas.thermal.ThermalProfiles
@@ -93,7 +93,7 @@ class GameActivity : ComponentActivity() {
 interface GameDeps {
     fun perApp(): PerAppSettingStore
     fun perf(): PerfTuner
-    fun system(): SystemSettings
+    fun appLists(): AppLists
     fun charging(): ChargingProfileRepository
     fun kelir(): Kelir
 }
@@ -135,7 +135,7 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
     val info = remember { runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() }
     val name = remember { info?.let { pm.getApplicationLabel(it).toString() } ?: pkg }
     val icon = remember { info?.let { pm.getApplicationIcon(it).toBitmap(192, 192).asImageBitmap() } }
-    val added = remember { pkg in deps.system().games }
+    val listed = remember { deps.appLists().kindOf(pkg) == AppKind.GAME }
     Screen(name, onBack = finish) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(36.dp)).background(cs.surfaceContainer).padding(20.dp),
@@ -149,7 +149,7 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
                 Column(Modifier.weight(1f)) {
                     Text(pkg, style = label(12.sp), fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (info != null && AppClassifier.isGame(info) || added) "Game" else "App",
+                    Text(if (listed) "Game" else "App",
                         style = label(13.sp, 600), color = cs.primary)
                 }
             }
@@ -179,10 +179,14 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             rows.forEachIndexed { i, (p, ic, v) -> NavRow(ic, p.title, v, i, rows.size) { onOpen(p) } }
         }
-        if (added) Text(
+        if (listed) Text(
             "Remove from games",
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
-                .clickable { deps.system().removeGame(pkg); perApp.removeAllForPackage(pkg); finish() }
+                .clickable {
+                    deps.appLists().setKind(pkg, AppKind.NONE)
+                    perApp.removeAllForPackage(pkg)
+                    finish()
+                }
                 .padding(16.dp),
             style = label(14.sp, 600), color = cs.onErrorContainer,
         )

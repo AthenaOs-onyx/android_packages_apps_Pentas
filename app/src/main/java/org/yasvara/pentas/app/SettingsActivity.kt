@@ -8,7 +8,6 @@ import org.yasvara.pentas.ui.kit.Sym
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.os.UserHandle
 import android.provider.Settings
@@ -84,10 +83,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.yasvara.pentas.charging.ChargingProfileListActivity
 import org.yasvara.pentas.charging.ChargingProfiles
+import org.yasvara.pentas.data.AppKind
+import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
-import org.yasvara.pentas.data.SystemSettings
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
-import org.yasvara.pentas.data.AppClassifier
 import org.yasvara.pentas.settings.fpsstats.FpsStatsActivity
 import org.yasvara.pentas.thermal.ThermalNodes
 import org.yasvara.pentas.thermal.ThermalProfiles
@@ -122,6 +121,7 @@ private data class Library(val games: List<String>, val labels: List<String>)
 
 private data class Overview(
     val library: Library,
+    val videoApps: Int,
     val sessions: Int,
     val lastFps: Float?,
     val thermal: String,
@@ -129,18 +129,8 @@ private data class Overview(
 )
 
 private fun loadOverview(context: Context): Overview {
-    val pm = context.packageManager
-    val user = SystemSettings(context).games
-    val auto = Settings.System.getInt(context.contentResolver, "pentas_auto_game_detect", 1) != 0
-    val detected = if (!auto) emptyList() else
-        pm.getInstalledApplications(0)
-            .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && AppClassifier.isGame(it) }
-            .map { it.packageName }
-    val games = (user + detected).distinct()
-        .sortedBy { runCatching { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() }.getOrDefault(it) }
-    val labels = games.map {
-        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() }.getOrDefault(it)
-    }
+    val rows = AppLists(context).rows()
+    val gameRows = rows.filter { it.kind == AppKind.GAME }
     val sessions = runCatching { FpsStatsRepository(context).listSessions() }.getOrDefault(emptyList())
     val cr = context.contentResolver
     val thermal = ThermalProfiles.nameOf(
@@ -163,7 +153,8 @@ private fun loadOverview(context: Context): Overview {
         }.getOrNull() ?: "Custom"
     }
     return Overview(
-        library = Library(games, labels),
+        library = Library(gameRows.map { it.app.pkg }, gameRows.map { it.label }),
+        videoApps = rows.count { it.kind == AppKind.VIDEO },
         sessions = sessions.size,
         lastFps = sessions.maxByOrNull { it.startTimeMs }?.fpsAvg,
         thermal = thermal,
@@ -201,6 +192,18 @@ private fun PentasSettingsScreen(revision: Int, onBack: () -> Unit) {
 
         item { SectionLabel("Library") }
         item { LibraryCard(overview?.library) { context.startActivity(Intent(context, LibraryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)) } }
+
+        item { SectionLabel("Apps") }
+        item {
+            Group {
+                LinkRow("Games", overview?.library?.games?.size?.let { countLabel(it) }, Position.FIRST) {
+                    AppListsActivity.start(context, AppKind.GAME)
+                }
+                LinkRow("Video apps", overview?.videoApps?.let { countLabel(it) }, Position.LAST) {
+                    AppListsActivity.start(context, AppKind.VIDEO)
+                }
+            }
+        }
 
         item { SectionLabel("Performance") }
         item {
@@ -573,6 +576,18 @@ private fun Titles(title: String, subtitle: String?, modifier: Modifier = Modifi
         if (subtitle != null) {
             Text(subtitle, fontSize = 13.sp, lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun countLabel(n: Int) = if (n == 1) "1 app" else "$n apps"
+
+@Composable
+private fun LinkRow(title: String, subtitle: String?, position: Position, onClick: () -> Unit) {
+    RowShell(position, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Titles(title, subtitle, Modifier.weight(1f))
+            Icon(Sym.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
