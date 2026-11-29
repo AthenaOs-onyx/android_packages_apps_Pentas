@@ -12,7 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -331,13 +331,34 @@ fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = tru
     }
 }
 
-/** One settings row: label (+ optional tag/value) and a trailing control. */
+/** Compact flat M3E "?" button that toggles a floating feature preview. */
+@Composable
+fun HelpButton(active: Boolean, onClick: () -> Unit, desc: String = "Preview") {
+    val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (active) cs.primary else cs.surfaceContainerHigh, label = "hbg")
+    val fg by animateColorAsState(if (active) cs.onPrimary else cs.onSurfaceVariant, label = "hfg")
+    Box(
+        Modifier
+            .size(19.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = desc },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("?", style = num(10.5.sp, 700), color = fg)
+    }
+}
+
+/** One settings row: label (+ optional tag/help/value) and a trailing control. */
 @Composable
 fun SettingRow(
     text: String,
     modifier: Modifier = Modifier,
     value: String? = null,
     tag: (@Composable () -> Unit)? = null,
+    helpActive: Boolean = false,
+    onHelp: (() -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
@@ -346,8 +367,9 @@ fun SettingRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(text, style = label(12.5.sp), color = cs.onSurface, maxLines = 1)
+        Text(text, style = label(12.5.sp), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         tag?.invoke()
+        onHelp?.let { HelpButton(helpActive, it, "$text preview") }
         Spacer(Modifier.weight(1f))
         value?.let { Text(it, style = num(12.sp, 500), color = cs.onSurfaceVariant) }
         trailing()
@@ -361,7 +383,9 @@ fun SwitchRow(
     onChange: (Boolean) -> Unit,
     tag: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
-) = SettingRow(text, tag = tag) { Toggle(checked, onChange, enabled) }
+    helpActive: Boolean = false,
+    onHelp: (() -> Unit)? = null,
+) = SettingRow(text, tag = tag, helpActive = helpActive, onHelp = onHelp) { Toggle(checked, onChange, enabled) }
 
 /**
  * M3E slider: a thick active track, a bar handle, and a gap before the inactive track.
@@ -395,13 +419,25 @@ fun Slider(
                 detectTapGestures { o -> val v = snap(o.x / size.width); change(v); commit(v) }
             }
             .pointerInput(range, steps) {
-                detectDragGestures(
-                    onDragStart = { o -> drag = o.x / size.width; change(snap(drag)) },
-                    onDragEnd = { if (!drag.isNaN()) commit(snap(drag)); drag = Float.NaN },
-                    onDragCancel = { drag = Float.NaN },
-                ) { c, d ->
-                    drag = (drag + d.x / size.width).coerceIn(0f, 1f)
-                    change(snap(drag)); c.consume()
+                var moved = false
+                detectHorizontalDragGestures(
+                    onDragStart = { o ->
+                        if (size.width <= 0) return@detectHorizontalDragGestures
+                        drag = (o.x / size.width).coerceIn(0f, 1f)
+                        moved = false
+                    },
+                    onDragEnd = {
+                        if (moved && !drag.isNaN()) commit(snap(drag))
+                        drag = Float.NaN
+                        moved = false
+                    },
+                    onDragCancel = { drag = Float.NaN; moved = false },
+                ) { c, dragAmount ->
+                    if (size.width <= 0 || drag.isNaN()) return@detectHorizontalDragGestures
+                    moved = true
+                    drag = (drag + dragAmount / size.width).coerceIn(0f, 1f)
+                    change(snap(drag))
+                    c.consume()
                 }
             },
     ) {
@@ -471,13 +507,30 @@ fun RangeSlider(
                 }
             }
             .pointerInput(count) {
-                detectDragGestures(
-                    onDragStart = { o -> drag = o.x / size.width; dragLow = pickLow(drag) },
-                    onDragEnd = { if (!drag.isNaN()) { val (a, b) = move(index(drag)); commit(a, b) }; drag = Float.NaN },
-                    onDragCancel = { drag = Float.NaN },
-                ) { c, d ->
-                    drag = (drag + d.x / size.width).coerceIn(0f, 1f)
-                    val (a, b) = move(index(drag)); change(a, b); c.consume()
+                var moved = false
+                detectHorizontalDragGestures(
+                    onDragStart = { o ->
+                        if (size.width <= 0) return@detectHorizontalDragGestures
+                        drag = (o.x / size.width).coerceIn(0f, 1f)
+                        dragLow = pickLow(drag)
+                        moved = false
+                    },
+                    onDragEnd = {
+                        if (moved && !drag.isNaN()) {
+                            val (a, b) = move(index(drag))
+                            commit(a, b)
+                        }
+                        drag = Float.NaN
+                        moved = false
+                    },
+                    onDragCancel = { drag = Float.NaN; moved = false },
+                ) { c, dragAmount ->
+                    if (size.width <= 0 || drag.isNaN()) return@detectHorizontalDragGestures
+                    moved = true
+                    drag = (drag + dragAmount / size.width).coerceIn(0f, 1f)
+                    val (a, b) = move(index(drag))
+                    change(a, b)
+                    c.consume()
                 }
             },
     ) {

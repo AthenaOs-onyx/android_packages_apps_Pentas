@@ -50,7 +50,7 @@ fun Tuner(mode: Int) {
                     else -> it.label
                 } to it
             },
-            selected = tab, onSelect = { tab = it },
+            selected = tab, onSelect = { tab = it; o.state.tunerPreview.dismiss() },
         )
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),

@@ -74,21 +74,25 @@ fun UpscaleEditor(pkg: String) {
         }
     }
     val running = status?.state == UpscaleStatus.State.RUNNING
+    val (helpActive, onHelp) = rememberPreviewHelp(
+        TunerPreviewSpec.Upscale(
+            on = on,
+            spatialOnly = settings.filter == UpscaleSettings.Filter.SPATIAL,
+            sharpnessPct = if (settings.sharpness == 0) 50 else (sharpness * 100).roundToInt(),
+            scale = status?.takeIf { running && it.factor > 0f }?.let { (1f / it.factor).coerceIn(0.35f, 1f) } ?: 0.75f,
+        ),
+    )
     Block(padding = 10.dp) {
         SettingRow(
             "Upscaler",
             tag = { if (restart) RestartTag() else LiveTag() },
             value = status?.takeIf { running }?.let { String.format(Locale.ROOT, "%.2f×", it.factor) },
+            helpActive = helpActive,
+            onHelp = onHelp,
         )
         status?.let { s ->
             Text(s.describe(), style = label(11.sp), color = cs.onSurfaceVariant)
             if ((s.sceneWidth > 0 || s.resized) && s.width > 0) SizeFigure(s)
-        }
-        if (status == null) {
-            Text(
-                "Fills what the game draws up to the screen. Render resolution sets how much it draws.",
-                style = label(11.sp), color = cs.onSurfaceVariant,
-            )
         }
         Segmented(
             listOf("Off" to Choice.OFF, "Auto" to Choice.AUTO, "SGSR 1" to Choice.SPATIAL),

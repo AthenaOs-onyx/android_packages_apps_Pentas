@@ -57,11 +57,15 @@ fun NadaEditor(pkg: String) {
             runCatching { if (next == null) nada.clearProfile(scope) else nada.setProfile(scope, Nada.encode(next)) }
         }
     }
+    val (nadaHelpActive, onNadaHelp) = rememberPreviewHelp(TunerPreviewSpec.Nada(enabled = values != null))
     Block(padding = 10.dp) {
-        SwitchRow("Own sound profile", values != null, { commit(if (it) mapOf("on" to "1") else null) }, tag = { LiveTag() })
-        Text(
-            "Runs on the processor inside the mixer, with no added delay. A game on a direct (MMAP) stream is moved to the fast mixer to be processed, about 7 ms.",
-            style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        SwitchRow(
+            "Own sound profile",
+            values != null,
+            { commit(if (it) mapOf("on" to "1") else null) },
+            tag = { LiveTag() },
+            helpActive = nadaHelpActive,
+            onHelp = onNadaHelp,
         )
     }
     val v = values ?: return

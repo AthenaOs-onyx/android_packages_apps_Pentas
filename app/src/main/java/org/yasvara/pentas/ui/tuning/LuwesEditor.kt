@@ -34,6 +34,7 @@ import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.SettingRow
 import org.yasvara.pentas.ui.kit.SwitchRow
 import org.yasvara.pentas.ui.kit.label
+import kotlin.math.roundToInt
 
 /**
  * Luwes frame generation for one game: the multiplier against the live panel rate, the mode, HUD
@@ -82,10 +83,21 @@ fun LuwesEditor(pkg: String) {
     Section("Luwes")
     Block(padding = 10.dp) {
         val selected = if (settings.on) LuwesSettings.effective(settings.multiplier, hz) else LuwesSettings.OFF
+        val (helpActive, onHelp) = rememberPreviewHelp(
+            TunerPreviewSpec.Luwes(
+                multiplier = selected,
+                extrapolate = settings.mode == Mode.EXTRAPOLATE,
+                hudProtection = settings.hudProtection,
+                qualcommAfme = settings.engine == Engine.QUALCOMM,
+                panelHz = hz.roundToInt(),
+            ),
+        )
         SettingRow(
             "Frame generation",
             tag = { if (restart) RestartTag() else LiveTag() },
             value = if (selected >= LuwesSettings.MIN) "${LuwesSettings.cadence(selected, hz)} fps" else null,
+            helpActive = helpActive,
+            onHelp = onHelp,
         )
         Segmented(
             listOf("Off" to LuwesSettings.OFF) + LuwesSettings.multipliers(hz).map { "$it×" to it },

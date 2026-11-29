@@ -5,12 +5,13 @@
 package org.yasvara.pentas.ui.tuning
 
 import android.provider.Settings
-import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,8 +39,10 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -197,7 +200,11 @@ fun GameClocks(pkg: String) {
     val perf = rememberTuning().perf()
     var scope by remember(pkg) { mutableIntStateOf(perf.clockScope(pkg)) }
     var profile by remember(pkg) { mutableStateOf(perf.loadProfile(pkg) ?: PerfTuner.PerfProfile()) }
+    val (perfHelpActive, onPerfHelp) = rememberPreviewHelp(
+        TunerPreviewSpec.Perf(globalScope = scope == PerfTuner.ClockScope.GLOBAL),
+    )
     Block(padding = 10.dp) {
+        SettingRow("Clock scope", tag = { LiveTag() }, helpActive = perfHelpActive, onHelp = onPerfHelp)
         Segmented(
             listOf("This game" to PerfTuner.ClockScope.PER_APP, "Global" to PerfTuner.ClockScope.GLOBAL),
             selected = scope, onSelect = { scope = it; perf.setClockScope(pkg, it) },
@@ -300,36 +307,63 @@ fun TouchEditor(pkg: String, pad: Boolean) {
         val levels = listOf("Off" to GameTouchModeManager.EDGE_OFF, "Low" to GameTouchModeManager.EDGE_LOW,
             "Mid" to GameTouchModeManager.EDGE_MEDIUM, "High" to GameTouchModeManager.EDGE_HIGH)
         var edge by remember(pkg) { mutableIntStateOf(touch.edgeFilter(pkg)) }
-        SettingRow("Edge rejection")
+        val (edgeHelpActive, onEdgeHelp) = rememberPreviewHelp(TunerPreviewSpec.Touch(edgeLevel = edge))
+        SettingRow("Edge rejection", tag = { LiveTag() }, helpActive = edgeHelpActive, onHelp = onEdgeHelp)
         Segmented(levels, edge, { edge = it; touch.setEdgeFilter(pkg, it) })
     }
 }
 
-/** Draw here to read the panel's real sample rate, history samples included. */
+/**
+ * Draw here to read the panel's real sample rate, historical samples included.
+ * Consumes pointer movement in [PointerEventPass.Main] and disallows parent intercept while
+ * pressed so vertical/circular swipes never fight the enclosing verticalScroll.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TouchPad() {
     val cs = MaterialTheme.colorScheme
+    val view = LocalView.current
     val meter = remember { RateMeter() }
     var hz by remember { mutableIntStateOf(0) }
     var peak by remember { mutableIntStateOf(0) }
     val points = remember { mutableStateListOf<Offset>() }
     Box(
         Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh)
-            .pointerInteropFilter { e ->
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { meter.reset(); points.clear() }
-                    MotionEvent.ACTION_MOVE -> {
-                        for (h in 0 until e.historySize) meter.addSample(e.getHistoricalEventTime(h))
-                        meter.addSample(e.eventTime)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    down.consume()
+                    meter.reset()
+                    points.clear()
+                    points += down.position
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            var latestTime = down.uptimeMillis
+                            var anyPressed = false
+                            points.clear()
+                            for (change in event.changes) {
+                                change.consume()
+                                if (change.uptimeMillis > latestTime) latestTime = change.uptimeMillis
+                                if (change.pressed) {
+                                    anyPressed = true
+                                    points += change.position
+                                    for (h in change.historical) meter.addSample(h.uptimeMillis)
+                                    meter.addSample(change.uptimeMillis)
+                                }
+                            }
+                            meter.update(latestTime)
+                            hz = meter.instantHz
+                            peak = meter.peakHz
+                            if (!anyPressed) break
+                        }
+                    } finally {
+                        meter.stop()
+                        points.clear()
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> meter.stop()
                 }
-                meter.update(e.eventTime)
-                hz = meter.instantHz; peak = meter.peakHz
-                points.clear()
-                for (i in 0 until e.pointerCount) points += Offset(e.getX(i), e.getY(i))
-                true
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -350,8 +384,11 @@ private fun HentakEditor(pkg: String) {
     var mode by remember(pkg) { mutableIntStateOf(store.hentakMode(pkg)) }
     var sens by remember(pkg) { mutableFloatStateOf(store.hentakSensitivity(pkg)) }
     var source by remember(pkg) { mutableIntStateOf(store.hentakSource(pkg)) }
+    val (hentakHelpActive, onHentakHelp) = rememberPreviewHelp(
+        TunerPreviewSpec.Hentak(source = source, strong = mode == PerAppSettingStore.HENTAK_STRONG),
+    )
     Block(padding = 10.dp) {
-        SettingRow("4D haptics", tag = { LiveTag() })
+        SettingRow("4D haptics", tag = { LiveTag() }, helpActive = hentakHelpActive, onHelp = onHentakHelp)
         Segmented(
             listOf("Off" to PerAppSettingStore.HENTAK_OFF, "On" to PerAppSettingStore.HENTAK_ON,
                 "Strong" to PerAppSettingStore.HENTAK_STRONG),
@@ -365,32 +402,14 @@ private fun HentakEditor(pkg: String) {
                 else -> RiskTag()
             }
             RestartTag()
-        })
+        }, helpActive = hentakHelpActive, onHelp = onHentakHelp)
         Segmented(
             listOf("Audio" to PerAppSettingStore.SOURCE_AUDIO, "Game events" to PerAppSettingStore.SOURCE_EVENTS,
                 "Code patch" to PerAppSettingStore.SOURCE_PATCH),
             selected = source, onSelect = { source = it; store.setHentakSource(pkg, it) },
         )
-        Text(
-            when (source) {
-                PerAppSettingStore.SOURCE_AUDIO -> "Listens to the game's sound from outside it: nothing touches the game. " +
-                    "Music with heavy beats can trigger it too."
-                PerAppSettingStore.SOURCE_EVENTS -> "Feels exactly the sounds the game plays, read from its own sound engine. " +
-                    "This changes the game's memory, which anti-cheat may notice."
-                else -> "Also patches the game's code where its sound engine offers no other way in. " +
-                    "Anti-cheat can detect this: use it only on an account you can afford to lose."
-            },
-            style = label(11.sp),
-            color = if (source == PerAppSettingStore.SOURCE_PATCH) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         SettingRow("Sensitivity", value = "%.1f×".format(sens))
         Slider(sens, { sens = it }, range = 0.5f..1.5f, steps = 9, onCommit = { store.setHentakSensitivity(pkg, it) })
-        if (mode == PerAppSettingStore.HENTAK_STRONG) {
-            Text("Strong drives the motor past its limit: harder hits, more heat and some rattle, and the battery drains faster. " +
-                "Haptics ease off on their own when the motor gets hot.",
-                style = label(11.sp), color = MaterialTheme.colorScheme.tertiary)
-        }
     }
 }
 

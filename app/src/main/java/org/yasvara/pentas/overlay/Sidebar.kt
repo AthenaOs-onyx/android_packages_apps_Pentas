@@ -20,13 +20,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,10 +32,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -80,6 +75,8 @@ import org.yasvara.pentas.thermal.ThermalNodes
 import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.tuning.KelirCompare
+import org.yasvara.pentas.ui.tuning.LocalTunerPreview
+import org.yasvara.pentas.ui.tuning.TunerPreviewCard
 import org.yasvara.rekam.controls.HideFromCapture
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -413,7 +410,10 @@ class Sidebar @Inject constructor(
         overlay.record.connect()
         state.home()
         val v = overlayView(context, settings) {
-            CompositionLocalProvider(LocalOverlay provides overlay) { PanelWindow() }
+            CompositionLocalProvider(
+                LocalOverlay provides overlay,
+                LocalTunerPreview provides state.tunerPreview,
+            ) { PanelWindow() }
         }
         ignoreOutsideUntilMs = SystemClock.uptimeMillis() + 350L
         v.setOnTouchListener { _, e ->
@@ -591,8 +591,23 @@ class Sidebar @Inject constructor(
                 activeTheme.Render(mode = mode, onLeft = left, close = ::close)
             } else {
                 // Shared Pentas sub-pages (Tuner, Widgets, Battery, Wi-Fi, BT, Record, Edit, Apps)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (left) { Rail(::close); Panel(mode) } else { Panel(mode); Rail(::close) }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (left) {
+                        Rail(::close)
+                        Panel(mode)
+                        if (isLand && page == Page.TUNER) {
+                            TunerPreviewCard(state.tunerPreview, Modifier.width(308.dp))
+                        }
+                    } else {
+                        if (isLand && page == Page.TUNER) {
+                            TunerPreviewCard(state.tunerPreview, Modifier.width(308.dp))
+                        }
+                        Panel(mode)
+                        Rail(::close)
+                    }
                 }
             }
         }
@@ -643,6 +658,17 @@ class Sidebar @Inject constructor(
                     else -> Alignment.CenterEnd
                 }
                 Box(Modifier.align(align).then(containerMod)) { ThemeContent() }
+                if (!isLand && page == Page.TUNER && state.tunerPreview.active != null) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .pointerInput(Unit) { detectTapGestures { } },
+                    ) {
+                        TunerPreviewCard(state.tunerPreview, Modifier.width(320.dp))
+                    }
+                }
             }
         }
     }

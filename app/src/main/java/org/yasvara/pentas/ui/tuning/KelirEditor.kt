@@ -232,8 +232,11 @@ fun KelirEditor(pkg: String, comfortable: Boolean = false, onCompare: (() -> Uni
             }
             if (depth != SceneDepth.VIDEO) {
                 val gles = status != null && status?.state != KelirStatus.State.OFF && status?.vulkan == false
+                val (kelirHelpActive, onKelirHelp) = rememberPreviewHelp(
+                    TunerPreviewSpec.Kelir(wholeScreen = wholeScreen, hideHud = hideHud),
+                )
                 Block(padding = 10.dp) {
-                    SettingRow("Grade")
+                    SettingRow("Grade", helpActive = kelirHelpActive, onHelp = onKelirHelp)
                     Segmented(
                         listOf("Game 3D" to false, "Whole screen" to true),
                         selected = wholeScreen,
@@ -244,30 +247,21 @@ fun KelirEditor(pkg: String, comfortable: Boolean = false, onCompare: (() -> Uni
                             }
                         },
                     )
-                    Text(
-                        when {
-                            wholeScreen -> "The finished frame, HUD and menus included, with Lapis off for zero overhead."
-                            gles -> "Needs Vulkan to grade under the HUD; grades the whole screen on OpenGL ES."
-                            else -> "Under the HUD where Lapis has the game's 3D; the whole screen where it has not."
-                        },
-                        style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 val canHide = (!gles && (scene || wholeScreen)) || hideHud
                 Block(padding = 10.dp, modifier = Modifier.alpha(if (canHide) 1f else 0.38f)) {
-                    SwitchRow("Hide HUD", hideHud, { on ->
-                        if (luwes.setHideHud(pkg, on)) {
-                            hideHud = on
-                            if (on) wholeScreen = false
-                        }
-                    }, enabled = canHide)
-                    Text(
-                        when {
-                            canHide -> "The game's 3D alone, for clean footage. Back on when the game closes."
-                            gles -> "Needs Vulkan from Lapis; this game is drawing with OpenGL ES."
-                            else -> "Needs the game's 3D from Lapis, which this screen does not show."
+                    SwitchRow(
+                        "Hide HUD",
+                        hideHud,
+                        { on ->
+                            if (luwes.setHideHud(pkg, on)) {
+                                hideHud = on
+                                if (on) wholeScreen = false
+                            }
                         },
-                        style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        enabled = canHide,
+                        helpActive = kelirHelpActive,
+                        onHelp = onKelirHelp,
                     )
                 }
             }

@@ -7,6 +7,7 @@ package org.yasvara.pentas.overlay
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import org.yasvara.pentas.ui.tuning.TunerPreviewController
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,6 +26,7 @@ class OverlayState @Inject constructor() {
     /** The tile opened into its detail card; null shows all four. */
     val metric = mutableStateOf<Metric?>(null)
     val tunerTab = mutableStateOf(TunerTab.GRAPHICS)
+    val tunerPreview = TunerPreviewController()
     /** Kelir's fullscreen compare is up: the panel steps aside for the game. */
     val comparing = mutableStateOf(false)
     val profileList = mutableStateOf(false)
@@ -53,6 +55,7 @@ class OverlayState @Inject constructor() {
     fun open(p: Page) {
         profileList.value = false
         themePickerOpen.value = false
+        if (p != Page.TUNER) tunerPreview.dismiss()
         page.value = p
     }
     fun tuner(tab: TunerTab) { tunerTab.value = tab; open(Page.TUNER) }
@@ -67,5 +70,6 @@ class OverlayState @Inject constructor() {
         themePickerOpen.value = false
         keyboard.value = false
         comparing.value = false
+        tunerPreview.dismiss()
     }
 }

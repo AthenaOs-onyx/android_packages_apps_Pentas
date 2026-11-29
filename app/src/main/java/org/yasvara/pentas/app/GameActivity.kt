@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +37,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +74,10 @@ import org.yasvara.pentas.ui.tuning.GameClocks
 import org.yasvara.pentas.ui.tuning.GraphicsEditor
 import org.yasvara.pentas.ui.tuning.KelirEditor
 import org.yasvara.pentas.ui.tuning.SoundEditor
+import org.yasvara.pentas.ui.tuning.LocalTunerPreview
 import org.yasvara.pentas.ui.tuning.TouchEditor
+import org.yasvara.pentas.ui.tuning.TunerPreviewCard
+import org.yasvara.pentas.ui.tuning.TunerPreviewController
 
 /** One game's page: identity, launch, and every per-game setting the sidebar also offers. */
 class GameActivity : ComponentActivity() {
@@ -108,8 +115,13 @@ private fun GameScreen(pkg: String, finish: () -> Unit) {
     val ctx = LocalContext.current
     val deps = remember { EntryPointAccessors.fromApplication(ctx.applicationContext, GameDeps::class.java) }
     var part by remember { mutableStateOf<Part?>(null) }
-    BackHandler(part != null) { part = null }
-    AnimatedContent(part, label = "part") { p ->
+    val preview = remember { TunerPreviewController() }
+    LaunchedEffect(part) { preview.dismiss() }
+    BackHandler(preview.active != null) { preview.dismiss() }
+    BackHandler(part != null && preview.active == null) { part = null }
+    CompositionLocalProvider(LocalTunerPreview provides preview) {
+        Box(Modifier.fillMaxSize()) {
+            AnimatedContent(part, label = "part") { p ->
         if (p == null) Overview(pkg, deps, onOpen = { part = it }, finish = finish)
         else Screen(p.title, onBack = { part = null }) {
             when (p) {
@@ -122,6 +134,15 @@ private fun GameScreen(pkg: String, finish: () -> Unit) {
                 Part.CHARGING -> ChargingList(pkg, deps.charging())
                 Part.IDENTITY -> IdentityList(pkg)
             }
+        }
+            }
+            TunerPreviewCard(
+                preview,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(12.dp),
+            )
         }
     }
 }
