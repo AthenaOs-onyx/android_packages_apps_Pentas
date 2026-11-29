@@ -486,6 +486,7 @@ private fun ChargingCard(
     val bypassLabel = when (bypassMode) {
         ThermalNodes.BYPASS_MODE_FORCE -> "Bypass: Always"
         ThermalNodes.BYPASS_MODE_AUTO -> "Bypass: Games"
+        ThermalNodes.BYPASS_MODE_GAMES_VIDEO -> "Bypass: Games + video"
         else -> "Bypass off"
     }
     BentoCard(modifier.height(188.dp), onClick = onClick) {

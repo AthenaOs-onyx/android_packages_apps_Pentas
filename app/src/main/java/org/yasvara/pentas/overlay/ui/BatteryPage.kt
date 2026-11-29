@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.overlay.ui
 
+import android.content.ContentResolver
+import android.os.UserHandle
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.yasvara.pentas.thermal.KernelNodeIO
 import org.yasvara.pentas.thermal.ThermalNodes
+import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.Block
 import org.yasvara.pentas.ui.kit.SettingRow
 import org.yasvara.pentas.ui.kit.label
@@ -51,6 +56,7 @@ private data class Pack(
     val design: Long,
     val cycles: Int,
     val adapter: String?,
+    /** The user's choice (mithermal_bypass_charging), not the node system_server drives from it. */
     val bypassMode: Int,
     val bypassState: Int,
     val bypassDrainMa: Int,
@@ -71,7 +77,7 @@ private fun uevent(dir: String): Map<String, String> = runCatching {
 /** The gauge reports "unsupported" as a large negative sentinel; reject out-of-band values. */
 private fun Map<String, String>.num(k: String, sane: LongRange) = this[k]?.trim()?.toLongOrNull()?.takeIf { it in sane }
 
-private fun readPack(): Pack {
+private fun readPack(cr: ContentResolver): Pack {
     val b = uevent("battery")
     val u = uevent("usb")
     val state = KernelNodeIO.read(ThermalNodes.BYPASS_STATE)?.trim()?.split(' ')?.mapNotNull { it.toIntOrNull() }.orEmpty()
@@ -85,7 +91,8 @@ private fun readPack(): Pack {
         design = b.num("CHARGE_FULL_DESIGN", 0L..20_000_000L) ?: 0L,
         cycles = b["CYCLE_COUNT"]?.trim()?.toIntOrNull() ?: 0,
         adapter = if (u["ONLINE"]?.trim() == "1") "%s · %.1f V".format(u["TYPE"] ?: "USB", (u.num("VOLTAGE_NOW", 0L..25_000_000L) ?: 0L) / 1e6) else null,
-        bypassMode = KernelNodeIO.readInt(ThermalNodes.BYPASS_CHARGE) ?: 0,
+        bypassMode = if (!KernelNodeIO.exists(ThermalNodes.BYPASS_CHARGE)) ThermalNodes.BYPASS_MODE_OFF
+            else Settings.System.getIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, 0, UserHandle.USER_CURRENT),
         bypassState = state.getOrElse(0) { 0 },
         bypassDrainMa = state.getOrElse(1) { 0 },
         cpDieC = if (u["ONLINE"]?.trim() == "1") KernelNodeIO.readInt(ThermalNodes.CP_TDIE)?.takeIf { it in 1..150 } else null,
@@ -96,11 +103,12 @@ private fun readPack(): Pack {
 @Composable
 fun BatteryPage() {
     val cs = MaterialTheme.colorScheme
+    val cr = LocalContext.current.contentResolver
     var pack by remember { mutableStateOf<Pack?>(null) }
     var flow by remember { mutableStateOf(listOf<Float>()) }
     LaunchedEffect(Unit) {
         while (true) {
-            val p = withContext(Dispatchers.IO) { readPack() }
+            val p = withContext(Dispatchers.IO) { readPack(cr) }
             pack = p
             flow = (flow + if (p.charging) p.watts else -p.watts).takeLast(90)
             delay(1000)
@@ -128,7 +136,11 @@ fun BatteryPage() {
             p.adapter?.let { SettingRow("Adapter", value = it) }
         }
         if (p.bypassMode != ThermalNodes.BYPASS_MODE_OFF) Block(padding = 10.dp) {
-            SettingRow("Bypass", value = when (p.bypassMode) { ThermalNodes.BYPASS_MODE_FORCE -> "Always"; else -> "Games" })
+            SettingRow("Bypass", value = when (p.bypassMode) {
+                ThermalNodes.BYPASS_MODE_FORCE -> "Always"
+                ThermalNodes.BYPASS_MODE_GAMES_VIDEO -> "Games + video"
+                else -> "Games"
+            })
             SettingRow("State", value = when (p.bypassState) {
                 ThermalNodes.BYPASS_ST_CP_BYPASS -> "CP Direct (98%)"
                 ThermalNodes.BYPASS_ST_ACTIVE -> "Buck Active"

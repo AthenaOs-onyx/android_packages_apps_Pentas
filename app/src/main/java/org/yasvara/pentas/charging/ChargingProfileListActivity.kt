@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +38,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.yasvara.pentas.app.AppListsActivity
+import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.thermal.ThermalNodes
 import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.Segmented
@@ -91,7 +94,7 @@ class ChargingProfileListActivity : Hilt_ChargingProfileListActivity() {
                 Settings.System.getIntForUser(
                     cr, ThermalProfiles.KEY_BYPASS_CHARGING,
                     ThermalNodes.BYPASS_MODE_OFF, UserHandle.USER_CURRENT,
-                ).coerceIn(ThermalNodes.BYPASS_MODE_OFF, ThermalNodes.BYPASS_MODE_AUTO)
+                ).coerceIn(ThermalNodes.BYPASS_MODE_OFF, ThermalNodes.BYPASS_MODE_GAMES_VIDEO)
             )
         }
 
@@ -161,6 +164,7 @@ class ChargingProfileListActivity : Hilt_ChargingProfileListActivity() {
                             val label = when (next) {
                                 ThermalNodes.BYPASS_MODE_FORCE -> "Bypass Always On"
                                 ThermalNodes.BYPASS_MODE_AUTO -> "Bypass On for Games"
+                                ThermalNodes.BYPASS_MODE_GAMES_VIDEO -> "Bypass On for Games and Video"
                                 else -> "Bypass Off"
                             }
                             scope.launch { snackbar.showSnackbar(label) }
@@ -389,7 +393,8 @@ class ChargingProfileListActivity : Hilt_ChargingProfileListActivity() {
                         Text(
                             when (bypassMode) {
                                 ThermalNodes.BYPASS_MODE_FORCE -> "Direct power on adapter"
-                                ThermalNodes.BYPASS_MODE_AUTO -> "Auto CP-Bypass in games"
+                                ThermalNodes.BYPASS_MODE_AUTO -> "While a game is open"
+                                ThermalNodes.BYPASS_MODE_GAMES_VIDEO -> "While a game or video app is open"
                                 else -> "Normal battery charging"
                             },
                             style = MaterialTheme.typography.labelSmall,
@@ -400,12 +405,31 @@ class ChargingProfileListActivity : Hilt_ChargingProfileListActivity() {
                         options = listOf(
                             "Off" to ThermalNodes.BYPASS_MODE_OFF,
                             "Games" to ThermalNodes.BYPASS_MODE_AUTO,
+                            "+ Video" to ThermalNodes.BYPASS_MODE_GAMES_VIDEO,
                             "Always" to ThermalNodes.BYPASS_MODE_FORCE,
                         ),
                         selected = bypassMode,
                         onSelect = onSelectBypass,
                         height = 36.dp,
                     )
+                    if (bypassMode == ThermalNodes.BYPASS_MODE_AUTO ||
+                        bypassMode == ThermalNodes.BYPASS_MODE_GAMES_VIDEO
+                    ) {
+                        val context = LocalContext.current
+                        Text(
+                            "Choose games and video apps",
+                            Modifier.clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    AppListsActivity.start(
+                                        context,
+                                        if (bypassMode == ThermalNodes.BYPASS_MODE_AUTO) AppKind.GAME else AppKind.VIDEO,
+                                    )
+                                }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.primary,
+                        )
+                    }
                 }
             }
         }

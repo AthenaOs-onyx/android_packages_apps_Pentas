@@ -125,6 +125,9 @@ class ChargingProfilesTest {
         val bypass = daemon.getJSONObject("bypass")
         assertEquals(1, bypass.getInt("cp_en"))
         assertEquals(12_000, bypass.getInt("cp_mw"))
+        // system_server owns the bypass on/off decision; the daemon only gets the tunables.
+        assertFalse(bypass.has("mode"))
+        assertEquals(BypassMode.AUTO.wire, profile.policy.toJson().getJSONObject("bypass").getInt("mode"))
     }
 
     @Test

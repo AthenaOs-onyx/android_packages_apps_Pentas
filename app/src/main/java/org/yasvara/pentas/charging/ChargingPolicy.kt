@@ -115,14 +115,15 @@ data class BypassTuning(
         cpVbatMaxMv = cpVbatMaxMv.coerceIn(ChargingEnvelope.CP_VBAT_MIN_MV, ChargingEnvelope.CP_VBAT_MAX_MV),
     )
 
-    fun toJson(): JSONObject = JSONObject().apply {
+    /** [withMode] false for the daemon: system_server alone decides when bypass is on. */
+    fun toJson(withMode: Boolean = true): JSONObject = JSONObject().apply {
         put("target", targetMa); put("fcc_max", fccMaxMa)
         put("kp", kp); put("deadband", deadbandMa); put("step", stepMa)
         put("in9v", in9vMa); put("in5v", in5vMa)
         put("cp_en", if (cpEnable) 1 else 0)
         put("cp_mw", cpEnterMw)
         put("cp_vbat", cpVbatMaxMv)
-        put("mode", mode.wire)
+        if (withMode) put("mode", mode.wire)
     }
 
     companion object {
@@ -142,11 +143,12 @@ data class BypassTuning(
     }
 }
 
-/** Matches `BYPASS_CHG_MODE_*` in mca_smart_charge.h. */
+/** Values of the mithermal_bypass_charging setting; see ThermalNodes.BYPASS_MODE_*. */
 enum class BypassMode(val wire: Int, val label: String) {
     OFF(0, "Off"),
-    FORCE(1, "Always on"),
-    AUTO(2, "Games only");
+    AUTO(2, "Games"),
+    GAMES_VIDEO(3, "Games + video"),
+    FORCE(1, "Always");
 
     companion object {
         fun fromWire(v: Int) = entries.firstOrNull { it.wire == v } ?: AUTO
@@ -377,7 +379,7 @@ data class ChargingPolicy(
      * an OC table is not clamped), then sections after `tiers`, because the
      * daemon's tier parser takes the first `[`..`]` pair following `"tiers"`.
      */
-    fun writeInto(target: JSONObject) {
+    fun writeInto(target: JSONObject, forDaemon: Boolean = false) {
         if (!envelope.isEmpty) target.put("envelope", envelope.toJson())
         if (jeitaNormal.isNotEmpty() || jeitaFfc.isNotEmpty()) {
             target.put("jeita", JSONObject().apply {
@@ -395,7 +397,7 @@ data class ChargingPolicy(
         if (ladder.isNotEmpty()) {
             target.put("ladder", JSONArray().apply { ladder.forEach { put(it.toJsonArray()) } })
         }
-        bypass?.let { target.put("bypass", it.toJson()) }
+        bypass?.let { target.put("bypass", it.toJson(withMode = !forDaemon)) }
     }
 
     /** Persistence form — same shape plus the dynamics, which do not go on the wire. */

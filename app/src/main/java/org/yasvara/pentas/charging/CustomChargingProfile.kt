@@ -74,7 +74,7 @@ data class CustomChargingProfile(
         put("suspend", emergencySuspendMc)
         put("resume", emergencyResumeMc)
         put("tiers", tiersJson())
-        policy.normalized().writeInto(this)
+        policy.normalized().writeInto(this, forDaemon = true)
     }
 
     private fun tiersJson(): JSONArray =

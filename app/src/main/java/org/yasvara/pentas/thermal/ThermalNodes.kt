@@ -46,7 +46,7 @@ object ThermalNodes {
         "/sys/devices/platform/soc/soc:mca_charge_interface/input_suspend"
 
     // Bypass charging (mca_smart_charge): keeps VSYS on the adapter and regulates the pack to 0 A.
-    // Write BYPASS_MODE_*; BYPASS_STATE reads "<state> <drain_mA> <fcc_mA>", drain discharge-positive.
+    // BYPASS_STATE reads "<state> <drain_mA> <fcc_mA>", drain discharge-positive.
     const val BYPASS_CHARGE = "/sys/class/xm_power/charger/smart_charge/bypass_charge"
     const val BYPASS_STATE =
         "/sys/class/xm_power/charger/smart_charge/bypass_charge_state"
@@ -61,9 +61,13 @@ object ThermalNodes {
     const val CP_TDIE = "/sys/class/xm_power/cp_master/tdie"
     const val CP_FSW = "/sys/class/xm_power/cp_master/fsw"
 
+    // Values of the mithermal_bypass_charging setting. system_server owns the node: it writes
+    // FORCE or OFF, turning AUTO and GAMES_VIDEO into FORCE while a listed app is in front with
+    // the screen on, so the kernel's own scene-keyed AUTO is never used.
     const val BYPASS_MODE_OFF = 0
     const val BYPASS_MODE_FORCE = 1
     const val BYPASS_MODE_AUTO = 2
+    const val BYPASS_MODE_GAMES_VIDEO = 3
 
     /** Mirrors enum mca_bypass_chg_state in mca_smart_charge.h. */
     const val BYPASS_ST_IDLE = 0
