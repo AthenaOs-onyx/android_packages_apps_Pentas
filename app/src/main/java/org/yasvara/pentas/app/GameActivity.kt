@@ -4,9 +4,6 @@
  */
 package org.yasvara.pentas.app
 
-import org.yasvara.pentas.ui.kit.HapticToken
-import org.yasvara.pentas.ui.kit.LocalPentasHaptics
-
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -25,10 +22,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -45,44 +43,55 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.yasvara.pentas.R
+import org.yasvara.pentas.cache.AppIconCache
+import org.yasvara.pentas.cache.BannerBitmapCache
 import org.yasvara.pentas.charging.ChargingProfileRepository
 import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
+import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.PerAppSettingStore
+import org.yasvara.pentas.data.banner.GameBannerRepository
 import org.yasvara.pentas.kelir.Kelir
 import org.yasvara.pentas.thermal.PerfTuner
 import org.yasvara.pentas.thermal.ThermalProfiles
+import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.ListItem
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.Sym
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.theme.PentasTheme
 import org.yasvara.pentas.ui.tuning.GameClocks
 import org.yasvara.pentas.ui.tuning.GraphicsEditor
 import org.yasvara.pentas.ui.tuning.KelirEditor
-import org.yasvara.pentas.ui.tuning.SoundEditor
 import org.yasvara.pentas.ui.tuning.LocalTunerPreview
+import org.yasvara.pentas.ui.tuning.SoundEditor
 import org.yasvara.pentas.ui.tuning.TouchEditor
 import org.yasvara.pentas.ui.tuning.TunerPreviewCard
 import org.yasvara.pentas.ui.tuning.TunerPreviewController
 
-/** One game's page: identity, launch, and every per-game setting the sidebar also offers. */
+/** One game's page: widescreen banner identity, launch, tuning, and safe reset to global defaults. */
 class GameActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -106,6 +115,10 @@ interface GameDeps {
     fun appLists(): AppLists
     fun charging(): ChargingProfileRepository
     fun kelir(): Kelir
+    fun icons(): AppIconCache
+    fun banners(): GameBannerRepository
+    fun bitmaps(): BannerBitmapCache
+    fun settings(): AppSettings
 }
 
 private enum class Part(val title: String) {
@@ -125,19 +138,19 @@ private fun GameScreen(pkg: String, finish: () -> Unit) {
     CompositionLocalProvider(LocalTunerPreview provides preview) {
         Box(Modifier.fillMaxSize()) {
             AnimatedContent(part, label = "part") { p ->
-        if (p == null) Overview(pkg, deps, onOpen = { part = it }, finish = finish)
-        else Screen(p.title, onBack = { part = null }) {
-            when (p) {
-                Part.GRAPHICS -> GraphicsEditor(pkg)
-                Part.KELIR -> KelirEditor(pkg, comfortable = true)
-                Part.PERFORMANCE -> GameClocks(pkg)
-                Part.THERMAL -> ThermalList(pkg, deps.perApp())
-                Part.TOUCH -> TouchEditor(pkg, pad = false)
-                Part.SOUND -> SoundEditor(pkg)
-                Part.CHARGING -> ChargingList(pkg, deps.charging())
-                Part.IDENTITY -> IdentityList(pkg)
-            }
-        }
+                if (p == null) Overview(pkg, deps, onOpen = { part = it }, finish = finish)
+                else Screen(p.title, onBack = { part = null }) {
+                    when (p) {
+                        Part.GRAPHICS -> GraphicsEditor(pkg)
+                        Part.KELIR -> KelirEditor(pkg, comfortable = true)
+                        Part.PERFORMANCE -> GameClocks(pkg)
+                        Part.THERMAL -> ThermalList(pkg, deps.perApp())
+                        Part.TOUCH -> TouchEditor(pkg, pad = false)
+                        Part.SOUND -> SoundEditor(pkg)
+                        Part.CHARGING -> ChargingList(pkg, deps.charging())
+                        Part.IDENTITY -> IdentityList(pkg)
+                    }
+                }
             }
             TunerPreviewCard(
                 preview,
@@ -156,73 +169,208 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val pm = ctx.packageManager
-    val info = remember { runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() }
-    val name = remember { info?.let { pm.getApplicationLabel(it).toString() } ?: pkg }
-    val icon = remember { info?.let { pm.getApplicationIcon(it).toBitmap(192, 192).asImageBitmap() } }
-    val listed = remember { deps.appLists().kindOf(pkg) == AppKind.GAME }
+    val haptics = LocalPentasHaptics.current
+    var rev by remember { mutableIntStateOf(0) }
+
+    val name = remember(pkg) { deps.icons().label(pkg) }
+    val icon by produceState(deps.icons().peekIcon(pkg, 192), pkg) {
+        if (value == null) value = withContext(Dispatchers.IO) { deps.icons().icon(pkg, 192) }
+    }
+    val banner = rememberGameBanner(pkg, deps.banners(), deps.bitmaps(), deps.settings(), reqW = 960)
+    val listed = remember(pkg, rev) { deps.appLists().kindOf(pkg) == AppKind.GAME }
+
+    val perApp = deps.perApp()
+    val scale = remember(pkg, rev) { perApp.resolution(pkg) }
+    val customJson = remember(rev) {
+        Settings.System.getStringForUser(ctx.contentResolver, ThermalProfiles.KEY_CUSTOM_PROFILES, UserHandle.USER_CURRENT)
+    }
+    val thermalIdx = remember(pkg, rev) { perApp.thermalProfile(pkg) }
+    val thermalLabel = remember(thermalIdx, customJson) {
+        if (thermalIdx == ThermalProfiles.PROFILE_INHERIT) "Follow global"
+        else ThermalProfiles.nameOf(thermalIdx, customJson)
+    }
+    val clockScopeLabel = remember(pkg, rev) {
+        if (deps.perf().clockScope(pkg) == PerfTuner.ClockScope.GLOBAL) "Global clocks" else "Own clocks"
+    }
+    val resLabel = if (scale == "1.0") "Native" else "${scale}×"
+
     Screen(name, onBack = finish) {
+        // Widescreen 16:9 banner + identity card (connected flat M3E split)
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(36.dp)).background(cs.surfaceContainer).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Box(Modifier.size(72.dp).clip(MaterialShapes.Cookie12Sided.toShape()).background(cs.primaryContainer),
-                    contentAlignment = Alignment.Center) {
-                    icon?.let { Image(it, null, Modifier.size(56.dp)) }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(pkg, style = label(12.sp), fontFamily = FontFamily.Monospace, color = cs.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (listed) "Game" else "App",
-                        style = label(13.sp, 600), color = cs.primary)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp)),
+            ) {
+                GameBannerArt(
+                    banner = banner,
+                    icon = icon,
+                    modifier = Modifier.fillMaxSize(),
+                    showFallbackEmblem = true,
+                    emblemSize = 52.dp,
+                )
+                Row(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BannerStatusPill(thermalLabel)
+                    BannerStatusPill(resLabel)
                 }
             }
-            val haptics = LocalPentasHaptics.current
-            Text(
-                "Play", Modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(cs.primary)
-                    .clickable {
-                        haptics.play(HapticToken.SuccessCelebration)
-                        pm.getLaunchIntentForPackage(pkg)?.let(ctx::startActivity)
+
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp, 6.dp, 28.dp, 28.dp))
+                    .background(cs.surfaceContainer)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(60.dp)
+                            .clip(MaterialShapes.Cookie12Sided.toShape())
+                            .background(cs.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        icon?.let { Image(it, null, Modifier.size(46.dp)) }
                     }
-                    .padding(top = 13.dp),
-                style = label(16.sp, 600), color = cs.onPrimary, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            pkg,
+                            style = label(12.sp),
+                            fontFamily = FontFamily.Monospace,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            if (listed) "Game · $clockScopeLabel" else "App · $clockScopeLabel",
+                            style = label(13.sp, 600),
+                            color = cs.primary,
+                        )
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(cs.primary)
+                        .clickable(role = Role.Button) {
+                            haptics.play(HapticToken.SuccessCelebration)
+                            pm.getLaunchIntentForPackage(pkg)?.let(ctx::startActivity)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Glyph(R.drawable.sym_play_arrow, cs.onPrimary, 20.dp)
+                        Text("Play", style = label(16.sp, 650), color = cs.onPrimary, textAlign = TextAlign.Center)
+                    }
+                }
+            }
         }
-        val perApp = deps.perApp()
-        val scale = perApp.resolution(pkg)
-        val customJson = Settings.System.getStringForUser(ctx.contentResolver, ThermalProfiles.KEY_CUSTOM_PROFILES, UserHandle.USER_CURRENT)
-        val rows = listOf(
-            Triple(Part.GRAPHICS, Sym.AspectRatio, if (scale == "1.0") "Native" else "${scale}×"),
-            Triple(Part.KELIR, Sym.Palette, deps.kelir().slots(pkg).let { s ->
+
+        val kelirLabel = remember(pkg, rev) {
+            deps.kelir().slots(pkg).let { s ->
                 s.running?.let { "Slot ${s.active + 1} · ${it.nodes.size} filters" } ?: "Off"
-            }),
-            Triple(Part.PERFORMANCE, Sym.Speed, if (deps.perf().clockScope(pkg) == PerfTuner.ClockScope.GLOBAL) "Global clocks" else "Own clocks"),
-            Triple(Part.THERMAL, Sym.Thermostat, ThermalProfiles.nameOf(perApp.thermalProfile(pkg), customJson)),
+            }
+        }
+        val chargingLabel = remember(pkg, rev) {
+            deps.charging().getAppProfileId(pkg)?.let { id -> deps.charging().getById(id)?.name } ?: "Follow global"
+        }
+        val identityLabel = remember(pkg, rev) {
+            YasvaraSpoofProfiles.profileFor(ctx.contentResolver, pkg)?.name ?: "Real device"
+        }
+        val rows = listOf(
+            Triple(Part.GRAPHICS, Sym.AspectRatio, resLabel),
+            Triple(Part.KELIR, Sym.Palette, kelirLabel),
+            Triple(Part.PERFORMANCE, Sym.Speed, clockScopeLabel),
+            Triple(Part.THERMAL, Sym.Thermostat, thermalLabel),
             Triple(Part.TOUCH, Sym.TouchApp, null),
             Triple(Part.SOUND, Sym.GraphicEq, null),
-            Triple(Part.CHARGING, Sym.BatteryChargingFull,
-                deps.charging().getAppProfileId(pkg)?.let { id -> deps.charging().getById(id)?.name } ?: "Follow global"),
-            Triple(Part.IDENTITY, Sym.Smartphone, YasvaraSpoofProfiles.profileFor(ctx.contentResolver, pkg)?.name ?: "Real device"),
+            Triple(Part.CHARGING, Sym.BatteryChargingFull, chargingLabel),
+            Triple(Part.IDENTITY, Sym.Smartphone, identityLabel),
         )
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             rows.forEachIndexed { i, (p, ic, v) -> NavRow(ic, p.title, v, i, rows.size) { onOpen(p) } }
         }
-        if (listed) Text(
-            "Remove from games",
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
-                .let { mod ->
-                    val haptics = LocalPentasHaptics.current
-                    mod.clickable {
+
+        // Safe reset (keeps game in library) + destructive remove separated clearly
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(cs.surfaceContainerHigh)
+                    .clickable(role = Role.Button) {
                         haptics.play(HapticToken.WarningAlert)
-                        deps.appLists().setKind(pkg, AppKind.NONE)
                         perApp.removeAllForPackage(pkg)
-                        finish()
+                        deps.perf().setClockScope(pkg, PerfTuner.ClockScope.GLOBAL)
+                        deps.perf().saveProfileFor(pkg, PerfTuner.PerfProfile())
+                        deps.charging().setAppProfileId(pkg, null)
+                        deps.charging().applyActiveProfile(pkg)
+                        YasvaraSpoofProfiles.assign(ctx, pkg, null)
+                        rev++
                     }
+                    .padding(horizontal = 18.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Glyph(R.drawable.sym_restart_alt, cs.onSurface, 18.dp)
+                Text("Reset tuning to global defaults", style = label(14.sp, 600), color = cs.onSurface)
+            }
+
+            if (listed) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(cs.errorContainer)
+                        .clickable(role = Role.Button) {
+                            haptics.play(HapticToken.WarningAlert)
+                            deps.appLists().setKind(pkg, AppKind.NONE)
+                            perApp.removeAllForPackage(pkg)
+                            finish()
+                        }
+                        .padding(horizontal = 18.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Glyph(R.drawable.sym_delete, cs.onErrorContainer, 18.dp)
+                    Text("Remove from games", style = label(14.sp, 600), color = cs.onErrorContainer)
                 }
-                .padding(16.dp),
-            style = label(14.sp, 600), color = cs.onErrorContainer,
-        )
+            }
+        }
     }
+}
+
+@Composable
+private fun BannerStatusPill(text: String) {
+    val cs = MaterialTheme.colorScheme
+    Text(
+        text,
+        Modifier
+            .clip(CircleShape)
+            .background(cs.surfaceContainer.copy(alpha = 0.88f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        style = label(11.sp, 650),
+        color = cs.onSurface,
+        maxLines = 1,
+    )
 }
 
 @Composable

@@ -4,11 +4,10 @@
  */
 package org.yasvara.pentas.app
 
-import org.yasvara.pentas.ui.kit.HapticToken
-import org.yasvara.pentas.ui.kit.LocalPentasHaptics
-
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.os.UserHandle
 import android.provider.Settings
@@ -19,6 +18,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,10 +87,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,7 +108,6 @@ import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.PerAppSettingStore
-import org.yasvara.pentas.data.banner.BannerSource
 import org.yasvara.pentas.data.banner.GameBannerRepository
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
 import org.yasvara.pentas.data.model.AppRef
@@ -114,7 +117,9 @@ import org.yasvara.pentas.settings.fpsstats.FpsStatsActivity
 import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.FloatingPillBar
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.SplitActionButton
 import org.yasvara.pentas.ui.kit.label
@@ -122,12 +127,19 @@ import org.yasvara.pentas.ui.kit.num
 import org.yasvara.pentas.ui.theme.PentasTheme
 import java.util.Locale
 
-/** The launcher entry: adaptive M3 Expressive game library (Portrait V1 + Landscape H2). */
+/** The launcher entry: adaptive M3 Expressive game library with in-place orientation morphing & universal 16:9 banners. */
 class LibraryActivity : ComponentActivity() {
+    private val resumeTick = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { PentasTheme { Library() } }
+        setContent { PentasTheme { Library(resumeRevision = resumeTick.intValue) } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue++
     }
 }
 
@@ -152,6 +164,12 @@ private data class GameEntry(
     val thermalLabel: String,
     val resolutionLabel: String,
     val fpsAvg: Float?,
+)
+
+private val LANDSCAPE_STYLES = listOf(
+    "carousel" to "Carousel",
+    "console_dock" to "Console Dock",
+    "split_grid" to "Split Grid",
 )
 
 private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
@@ -191,37 +209,53 @@ private fun loadGames(ctx: Context, deps: LibraryDeps): List<GameEntry> {
 }
 
 @Composable
-private fun rememberBanner(pkg: String, deps: LibraryDeps, reqW: Int): ImageBitmap? {
-    val autoFetch = deps.settings().bannerAutoFetch
-    val sourceKey = deps.settings().bannerSource
-    val bmp by produceState<ImageBitmap?>(null, pkg, reqW, autoFetch, sourceKey) {
-        value = withContext(Dispatchers.IO) {
-            val cached = deps.banners().getCached(pkg)?.localPath
-            val path = cached ?: if (autoFetch) {
-                deps.banners().getOrFetch(pkg, BannerSource.fromKey(sourceKey))?.localPath
-            } else null
-            path?.let { deps.bitmaps().get(it, reqW)?.asImageBitmap() }
-        }
-    }
-    return bmp
-}
+private fun rememberBanner(pkg: String, deps: LibraryDeps, reqW: Int): ImageBitmap? =
+    rememberGameBanner(pkg, deps.banners(), deps.bitmaps(), deps.settings(), reqW)
 
 private fun launchGame(ctx: Context, pkg: String) {
     ctx.packageManager.getLaunchIntentForPackage(pkg)?.let(ctx::startActivity)
 }
 
 @Composable
-private fun Library() {
+private fun Library(resumeRevision: Int) {
     val ctx = LocalContext.current
+    val activity = ctx as? Activity
     val deps = remember { EntryPointAccessors.fromApplication(ctx.applicationContext, LibraryDeps::class.java) }
     var rev by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var compact by remember { deps.settings().libraryCompactState }
+    var selectedPkg by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val games by produceState(emptyList<GameEntry>(), rev) {
+    var compact by remember { deps.settings().libraryCompactState }
+    val orientationPref by remember { deps.settings().libraryOrientationState }
+    val portraitStyle by remember { deps.settings().libraryPortraitStyleState }
+    val showHeroPref by remember { deps.settings().libraryShowHeroState }
+
+    // Synchronize Activity requestedOrientation with the user's orientation preference
+    LaunchedEffect(orientationPref, activity) {
+        activity?.requestedOrientation = when (orientationPref) {
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    val games by produceState(emptyList<GameEntry>(), rev, resumeRevision) {
         value = withContext(Dispatchers.IO) { loadGames(ctx, deps) }
+    }
+
+    // Pre-warm top banner bitmaps in RAM for zero-jank rotation morphs
+    LaunchedEffect(games) {
+        if (games.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                games.take(6).forEach { g ->
+                    deps.banners().getCached(g.packageName)?.localPath?.let { path ->
+                        deps.bitmaps().getImageBitmap(path, 720)
+                    }
+                }
+            }
+        }
     }
 
     val filtered = remember(games, query) {
@@ -234,55 +268,66 @@ private fun Library() {
         query = ""
     }
 
-    val orientationPref by deps.settings().libraryOrientationState
-    val portraitStyle by deps.settings().libraryPortraitStyleState
-    val showHeroPref by deps.settings().libraryShowHeroState
-
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val isLandscape = when (orientationPref) {
             "landscape" -> true
             "portrait" -> false
             else -> maxWidth > maxHeight
         }
-        if (isLandscape) {
-            LandscapeLibrary(
-                games = filtered,
-                deps = deps,
-                searching = searching,
-                query = query,
-                onQueryChange = { query = it },
-                onToggleSearch = {
-                    searching = !searching
-                    if (!searching) query = ""
-                },
-                onAdd = { adding = true },
-            )
-        } else {
-            PortraitLibrary(
-                games = filtered,
-                deps = deps,
-                compact = compact || portraitStyle == "compact_list",
-                columns = when (portraitStyle) {
-                    "compact_list", "full_banner" -> 1
-                    "arcade_3col" -> 3
-                    else -> if (compact) 1 else 2
-                },
-                showHeroPref = showHeroPref && portraitStyle == "hero_grid",
-                onToggleCompact = {
-                    val next = !compact
-                    compact = next
-                    deps.settings().libraryCompact = next
-                    deps.settings().libraryPortraitStyle = if (next) "compact_list" else "hero_grid"
-                },
-                searching = searching,
-                query = query,
-                onQueryChange = { query = it },
-                onToggleSearch = {
-                    searching = !searching
-                    if (!searching) query = ""
-                },
-                onAdd = { adding = true },
-            )
+
+        AnimatedContent(
+            targetState = isLandscape,
+            transitionSpec = {
+                (fadeIn(Kit.default()) + scaleIn(Kit.default(), initialScale = 0.96f))
+                    .togetherWith(fadeOut(Kit.fast()) + scaleOut(Kit.fast(), targetScale = 1.03f))
+            },
+            label = "library_orientation_morph",
+        ) { landscape ->
+            if (landscape) {
+                LandscapeLibrary(
+                    games = filtered,
+                    deps = deps,
+                    selectedPkg = selectedPkg,
+                    onSelectPkg = { selectedPkg = it },
+                    onSwitchOrientation = { deps.settings().libraryOrientation = "portrait" },
+                    searching = searching,
+                    query = query,
+                    onQueryChange = { query = it },
+                    onToggleSearch = {
+                        searching = !searching
+                        if (!searching) query = ""
+                    },
+                    onAdd = { adding = true },
+                )
+            } else {
+                PortraitLibrary(
+                    games = filtered,
+                    deps = deps,
+                    compact = compact || portraitStyle == "compact_list",
+                    columns = when (portraitStyle) {
+                        "compact_list", "full_banner" -> 1
+                        "arcade_3col" -> 3
+                        else -> if (compact) 1 else 2
+                    },
+                    showHeroPref = showHeroPref && portraitStyle == "hero_grid",
+                    onSelectPkg = { selectedPkg = it },
+                    onSwitchOrientation = { deps.settings().libraryOrientation = "landscape" },
+                    onToggleCompact = {
+                        val next = !compact
+                        compact = next
+                        deps.settings().libraryCompact = next
+                        deps.settings().libraryPortraitStyle = if (next) "compact_list" else "hero_grid"
+                    },
+                    searching = searching,
+                    query = query,
+                    onQueryChange = { query = it },
+                    onToggleSearch = {
+                        searching = !searching
+                        if (!searching) query = ""
+                    },
+                    onAdd = { adding = true },
+                )
+            }
         }
     }
 
@@ -302,6 +347,8 @@ private fun PortraitLibrary(
     compact: Boolean,
     columns: Int = if (compact) 1 else 2,
     showHeroPref: Boolean = true,
+    onSelectPkg: (String) -> Unit,
+    onSwitchOrientation: () -> Unit,
     onToggleCompact: () -> Unit,
     searching: Boolean,
     query: String,
@@ -335,6 +382,12 @@ private fun PortraitLibrary(
                     }
                 }
                 RoundButton(
+                    icon = R.drawable.sym_rotate_right,
+                    desc = "Landscape view",
+                    onClick = onSwitchOrientation,
+                    size = 38.dp,
+                )
+                RoundButton(
                     icon = if (compact) R.drawable.sym_view_carousel else R.drawable.sym_view_list,
                     desc = if (compact) "Grid view" else "Compact list",
                     onClick = onToggleCompact,
@@ -367,7 +420,7 @@ private fun PortraitLibrary(
                     hero?.let { h ->
                         item(key = "hero_${h.packageName}", span = { GridItemSpan(maxLineSpan) }) {
                             Box(Modifier.padding(bottom = 4.dp)) {
-                                PortraitHeroCard(h, deps)
+                                PortraitHeroCard(h, deps, onSelect = { onSelectPkg(h.packageName) })
                             }
                         }
                     }
@@ -375,13 +428,14 @@ private fun PortraitLibrary(
                         if (compact) {
                             CompactGameRow(
                                 game = game,
+                                deps = deps,
                                 index = index,
                                 count = listGames.size,
-                                onPlay = { launchGame(ctx, game.packageName) },
-                                onTune = { GameActivity.start(ctx, game.packageName) },
+                                onPlay = { onSelectPkg(game.packageName); launchGame(ctx, game.packageName) },
+                                onTune = { onSelectPkg(game.packageName); GameActivity.start(ctx, game.packageName) },
                             )
                         } else {
-                            SplitTileGameCard(game, deps)
+                            SplitTileGameCard(game, deps, onSelect = { onSelectPkg(game.packageName) })
                         }
                     }
                 }
@@ -394,7 +448,7 @@ private fun PortraitLibrary(
                 vertical = false,
             ) {
                 RoundButton(R.drawable.sym_monitoring, "Sessions", { ctx.startActivity(Intent(ctx, FpsStatsActivity::class.java)) }, size = 40.dp)
-                RoundButton(R.drawable.sym_tune, "Global clocks", { ctx.startActivity(Intent(ctx, GlobalActivity::class.java)) }, size = 40.dp)
+                RoundButton(R.drawable.sym_tune, "Global baseline", { ctx.startActivity(Intent(ctx, GlobalActivity::class.java)) }, size = 40.dp)
                 RoundButton(R.drawable.sym_settings, "Settings", { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }, size = 40.dp)
                 RoundButton(R.drawable.sym_add, "Add game", onAdd, size = 40.dp, active = true)
             }
@@ -403,9 +457,10 @@ private fun PortraitLibrary(
 }
 
 @Composable
-private fun PortraitHeroCard(game: GameEntry, deps: LibraryDeps) {
+private fun PortraitHeroCard(game: GameEntry, deps: LibraryDeps, onSelect: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val banner = rememberBanner(game.packageName, deps, reqW = 960)
     val meta = buildString {
         append(game.thermalLabel)
@@ -420,18 +475,19 @@ private fun PortraitHeroCard(game: GameEntry, deps: LibraryDeps) {
             Modifier.fillMaxWidth()
                 .aspectRatio(2f)
                 .clip(RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp))
-                .background(cs.surfaceContainerHigh)
-                .let { mod ->
-                    val haptics = LocalPentasHaptics.current
-                    mod.clickable {
-                        haptics.play(HapticToken.TapLight)
-                        GameActivity.start(ctx, game.packageName)
-                    }
+                .clickable {
+                    haptics.play(HapticToken.TapLight)
+                    onSelect()
+                    GameActivity.start(ctx, game.packageName)
                 },
         ) {
-            banner?.let {
-                Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
+            GameBannerArt(
+                banner = banner,
+                icon = game.icon,
+                modifier = Modifier.fillMaxSize(),
+                showFallbackEmblem = true,
+                emblemSize = 52.dp,
+            )
             if (game.isLive) {
                 Text(
                     "Playing",
@@ -462,10 +518,10 @@ private fun PortraitHeroCard(game: GameEntry, deps: LibraryDeps) {
             SplitActionButton(
                 primaryLabel = "Play",
                 primaryIcon = R.drawable.sym_play_arrow,
-                onPrimary = { launchGame(ctx, game.packageName) },
+                onPrimary = { onSelect(); launchGame(ctx, game.packageName) },
                 secondaryIcon = R.drawable.sym_tune,
                 secondaryDesc = "Tune ${game.label}",
-                onSecondary = { GameActivity.start(ctx, game.packageName) },
+                onSecondary = { onSelect(); GameActivity.start(ctx, game.packageName) },
                 height = 38.dp,
             )
         }
@@ -473,7 +529,7 @@ private fun PortraitHeroCard(game: GameEntry, deps: LibraryDeps) {
 }
 
 @Composable
-private fun SplitTileGameCard(game: GameEntry, deps: LibraryDeps) {
+private fun SplitTileGameCard(game: GameEntry, deps: LibraryDeps, onSelect: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val banner = rememberBanner(game.packageName, deps, reqW = 540)
@@ -485,22 +541,24 @@ private fun SplitTileGameCard(game: GameEntry, deps: LibraryDeps) {
     Column(
         Modifier.fillMaxWidth().clickable(src, null) {
             haptics.play(HapticToken.TapLight)
+            onSelect()
             GameActivity.start(ctx, game.packageName)
         },
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Box(
             Modifier.fillMaxWidth()
-                .aspectRatio(1.85f)
-                .clip(RoundedCornerShape(outer, outer, 6.dp, 6.dp))
-                .background(cs.surfaceContainerHigh),
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(outer, outer, 6.dp, 6.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            if (banner != null) {
-                Image(banner, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else {
-                game.icon?.let { Image(it, null, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))) }
-            }
+            GameBannerArt(
+                banner = banner,
+                icon = game.icon,
+                modifier = Modifier.fillMaxSize(),
+                showFallbackEmblem = true,
+                emblemSize = 40.dp,
+            )
             if (game.isLive) {
                 Text(
                     "Playing",
@@ -542,12 +600,15 @@ private fun SplitTileGameCard(game: GameEntry, deps: LibraryDeps) {
 @Composable
 private fun CompactGameRow(
     game: GameEntry,
+    deps: LibraryDeps,
     index: Int,
     count: Int,
     onPlay: () -> Unit,
     onTune: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
+    val banner = rememberBanner(game.packageName, deps, reqW = 480)
     val sub = buildString {
         if (game.isLive) append("Playing · ")
         game.fpsAvg?.let { append(String.format(Locale.US, "%.1f FPS · ", it)) }
@@ -557,20 +618,28 @@ private fun CompactGameRow(
         Modifier.fillMaxWidth()
             .clip(Kit.connected(index, count, 24.dp, 6.dp))
             .background(cs.surfaceContainer)
-            .let { mod ->
-                val haptics = LocalPentasHaptics.current
-                mod.clickable {
-                    haptics.play(HapticToken.TapLight)
-                    onTune()
-                }
+            .clickable {
+                haptics.play(HapticToken.TapLight)
+                onTune()
             }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        game.icon?.let {
-            Image(it, null, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
-        } ?: Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHigh))
+        Box(
+            Modifier
+                .width(74.dp)
+                .height(42.dp)
+                .clip(RoundedCornerShape(12.dp)),
+        ) {
+            GameBannerArt(
+                banner = banner,
+                icon = game.icon,
+                modifier = Modifier.fillMaxSize(),
+                showFallbackEmblem = true,
+                emblemSize = 24.dp,
+            )
+        }
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(game.label, style = label(14.sp, 600), color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -585,6 +654,9 @@ private fun CompactGameRow(
 private fun LandscapeLibrary(
     games: List<GameEntry>,
     deps: LibraryDeps,
+    selectedPkg: String?,
+    onSelectPkg: (String) -> Unit,
+    onSwitchOrientation: () -> Unit,
     searching: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
@@ -593,18 +665,37 @@ private fun LandscapeLibrary(
 ) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val scope = rememberCoroutineScope()
     val dockState = rememberLazyListState()
-    val landscapeStyle by deps.settings().libraryLandscapeStyleState
-    val showBadges by deps.settings().libraryShowBadgesState
-    val backdropBlur by deps.settings().libraryBackdropBlurState
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { games.size.coerceAtLeast(1) })
-    var dockSelectedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val landscapeStyle by remember { deps.settings().libraryLandscapeStyleState }
+    val showBadges by remember { deps.settings().libraryShowBadgesState }
+    val backdropBlur by remember { deps.settings().libraryBackdropBlurState }
+
+    val initialIdx = remember(games, selectedPkg) {
+        selectedPkg?.let { p -> games.indexOfFirst { it.packageName == p }.takeIf { it >= 0 } } ?: 0
+    }
+    val pagerState = rememberPagerState(initialPage = initialIdx, pageCount = { games.size.coerceAtLeast(1) })
+    var dockSelectedIndex by rememberSaveable { mutableIntStateOf(initialIdx) }
+
+    // Keep pager & dock synchronized when returning from Portrait or switching layout styles
+    LaunchedEffect(selectedPkg, games) {
+        val idx = selectedPkg?.let { p -> games.indexOfFirst { it.packageName == p } } ?: -1
+        if (idx >= 0) {
+            dockSelectedIndex = idx
+            if (pagerState.currentPage != idx) pagerState.scrollToPage(idx)
+        }
+    }
+
     val activeIndex = if (games.isEmpty()) 0 else {
         if (landscapeStyle == "carousel") pagerState.currentPage.coerceIn(0, games.lastIndex)
         else dockSelectedIndex.coerceIn(0, games.lastIndex)
     }
     val selected = games.getOrNull(activeIndex)
+
+    LaunchedEffect(selected?.packageName) {
+        selected?.packageName?.let(onSelectPkg)
+    }
 
     LaunchedEffect(activeIndex, games.size, landscapeStyle) {
         if (games.isNotEmpty() && landscapeStyle != "split_grid") {
@@ -616,6 +707,7 @@ private fun LandscapeLibrary(
         // Selective bottom-left blur: artwork on the top/right stays crisp and recognizable,
         // while the left stage & bottom dock sit over a soft frosted-blur + dark matte scrim.
         Crossfade(selected?.packageName, label = "landscape_backdrop") { pkg ->
+            val entry = games.firstOrNull { it.packageName == pkg }
             val banner = pkg?.let { rememberBanner(it, deps, reqW = 1200) }
             if (banner != null) {
                 Box(Modifier.fillMaxSize()) {
@@ -650,22 +742,15 @@ private fun LandscapeLibrary(
                     )
                 }
             } else {
-                Box(Modifier.fillMaxSize().background(cs.background))
+                GameBannerArt(
+                    banner = null,
+                    icon = entry?.icon,
+                    modifier = Modifier.fillMaxSize(),
+                    showFallbackEmblem = false,
+                )
             }
         }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color.Black.copy(alpha = 0.82f),
-                        Color.Black.copy(alpha = 0.52f),
-                        Color.Black.copy(alpha = 0.24f),
-                    ),
-                    start = Offset(0f, Float.POSITIVE_INFINITY),
-                    end = Offset(Float.POSITIVE_INFINITY, 0f),
-                )
-            )
-        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.56f)))
 
         Row(
             Modifier.fillMaxSize()
@@ -673,21 +758,22 @@ private fun LandscapeLibrary(
                 .navigationBarsPadding()
                 .displayCutoutPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FloatingPillBar(vertical = true) {
                 RoundButton(R.drawable.sym_add, "Add game", onAdd, size = 40.dp, active = true)
                 RoundButton(R.drawable.sym_monitoring, "Sessions", { ctx.startActivity(Intent(ctx, FpsStatsActivity::class.java)) }, size = 40.dp)
-                RoundButton(R.drawable.sym_tune, "Global clocks", { ctx.startActivity(Intent(ctx, GlobalActivity::class.java)) }, size = 40.dp)
+                RoundButton(R.drawable.sym_tune, "Global baseline", { ctx.startActivity(Intent(ctx, GlobalActivity::class.java)) }, size = 40.dp)
                 RoundButton(R.drawable.sym_settings, "Settings", { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }, size = 40.dp)
             }
 
             Column(Modifier.weight(1f).fillMaxSize()) {
-                // Top-left header only; top-right stays completely clean.
+                // Header bar with live Layout Style switcher, Portrait toggle, and inline Search
                 Row(
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Pentas", style = label(22.sp, 650), color = Color.White)
                     RoundButton(
@@ -698,61 +784,213 @@ private fun LandscapeLibrary(
                         active = searching,
                     )
                     if (searching) {
-                        SearchPill(query, onQueryChange, Modifier.width(240.dp))
+                        SearchPill(query, onQueryChange, Modifier.width(220.dp))
                     }
+                    Spacer(Modifier.weight(1f))
+
+                    // 1-tap Layout Style cycler pill (Carousel · Console Dock · Split Grid)
+                    val currentStyleLabel = LANDSCAPE_STYLES.firstOrNull { it.first == landscapeStyle }?.second ?: "Carousel"
+                    Row(
+                        Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh.copy(alpha = 0.90f))
+                            .clickable(role = Role.Button) {
+                                haptics.play(HapticToken.ChipSelect)
+                                val idx = LANDSCAPE_STYLES.indexOfFirst { it.first == landscapeStyle }.coerceAtLeast(0)
+                                val nextStyle = LANDSCAPE_STYLES[(idx + 1) % LANDSCAPE_STYLES.size].first
+                                deps.settings().libraryLandscapeStyle = nextStyle
+                            }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Glyph(R.drawable.sym_view_carousel, cs.onSurface, 16.dp)
+                        Text(currentStyleLabel, style = label(12.sp, 600), color = cs.onSurface)
+                    }
+
+                    RoundButton(
+                        icon = R.drawable.sym_screen_rotation_up,
+                        desc = "Portrait view",
+                        onClick = onSwitchOrientation,
+                        size = 36.dp,
+                    )
                 }
 
                 if (games.isNotEmpty()) {
-                    when (landscapeStyle) {
-                        "console_dock" -> {
-                            // Console Dock: wide horizontal banner cards with active card expansion & Play/Tune bar
-                            LazyRow(
-                                state = dockState,
-                                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                itemsIndexed(games, key = { _, g -> g.packageName }) { index, game ->
-                                    val active = index == activeIndex
-                                    val cardW by animateDpAsState(if (active) 256.dp else 178.dp, Kit.default(), label = "cdW")
-                                    val banner = rememberBanner(game.packageName, deps, reqW = 640)
-                                    Box(
-                                        Modifier
-                                            .width(cardW)
-                                            .fillMaxHeight(if (active) 0.94f else 0.78f)
-                                            .clip(RoundedCornerShape(24.dp))
-                                            .background(cs.surfaceContainerHigh)
-                                            .then(if (active) Modifier.border(2.dp, cs.primary, RoundedCornerShape(24.dp)) else Modifier)
-                                            .clickable {
-                                                if (active) launchGame(ctx, game.packageName)
-                                                else dockSelectedIndex = index
-                                            },
-                                    ) {
-                                        if (banner != null) {
-                                            Image(banner, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                        } else {
-                                            game.icon?.let {
-                                                Image(it, null, Modifier.align(Alignment.Center).size(56.dp).clip(RoundedCornerShape(16.dp)))
-                                            }
-                                        }
+                    AnimatedContent(
+                        targetState = landscapeStyle,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        transitionSpec = { fadeIn(Kit.default()).togetherWith(fadeOut(Kit.fast())) },
+                        label = "landscape_style_morph",
+                    ) { style ->
+                        when (style) {
+                            "console_dock" -> {
+                                LazyRow(
+                                    state = dockState,
+                                    modifier = Modifier.fillMaxSize().padding(top = 12.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    itemsIndexed(games, key = { _, g -> g.packageName }) { index, game ->
+                                        val active = index == activeIndex
+                                        val cardW by animateDpAsState(if (active) 268.dp else 188.dp, Kit.default(), label = "cdW")
+                                        val banner = rememberBanner(game.packageName, deps, reqW = 720)
                                         Box(
-                                            Modifier.fillMaxSize().background(
-                                                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))),
-                                            ),
-                                        )
-                                        Column(
-                                            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            Modifier
+                                                .width(cardW)
+                                                .fillMaxHeight(if (active) 0.94f else 0.78f)
+                                                .clip(RoundedCornerShape(24.dp))
+                                                .then(if (active) Modifier.border(2.dp, cs.primary, RoundedCornerShape(24.dp)) else Modifier)
+                                                .clickable {
+                                                    haptics.play(HapticToken.TapLight)
+                                                    if (active) launchGame(ctx, game.packageName)
+                                                    else dockSelectedIndex = index
+                                                },
                                         ) {
-                                            Text(game.label, style = label(if (active) 16.sp else 13.sp, 700), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (showBadges) {
-                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                    SpecPill(game.thermalLabel)
-                                                    game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.0f FPS", it)) }
+                                            GameBannerArt(
+                                                banner = banner,
+                                                icon = game.icon,
+                                                modifier = Modifier.fillMaxSize(),
+                                                showFallbackEmblem = true,
+                                                emblemSize = 48.dp,
+                                            )
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
+                                                    .background(Color.Black.copy(alpha = 0.72f))
+                                                    .padding(12.dp),
+                                            ) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        game.label,
+                                                        style = label(if (active) 16.sp else 13.sp, 700),
+                                                        color = Color.White,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (showBadges) {
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                            SpecPill(game.thermalLabel)
+                                                            game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.0f FPS", it)) }
+                                                        }
+                                                    }
+                                                    if (active) {
+                                                        SplitActionButton(
+                                                            primaryLabel = "Play",
+                                                            primaryIcon = R.drawable.sym_play_arrow,
+                                                            onPrimary = { launchGame(ctx, game.packageName) },
+                                                            secondaryIcon = R.drawable.sym_tune,
+                                                            secondaryDesc = "Tune ${game.label}",
+                                                            onSecondary = { GameActivity.start(ctx, game.packageName) },
+                                                            height = 36.dp,
+                                                        )
+                                                    }
                                                 }
                                             }
-                                            if (active) {
+                                        }
+                                    }
+                                }
+                            }
+
+                            "split_grid" -> {
+                                val cols = games.chunked(2)
+                                LazyRow(
+                                    modifier = Modifier.fillMaxSize().padding(top = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    items(cols, key = { it.first().packageName }) { pair ->
+                                        Column(
+                                            Modifier.width(224.dp).fillMaxHeight(),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            pair.forEach { game ->
+                                                val banner = rememberBanner(game.packageName, deps, reqW = 480)
+                                                Box(
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .clickable {
+                                                            onSelectPkg(game.packageName)
+                                                            GameActivity.start(ctx, game.packageName)
+                                                        },
+                                                ) {
+                                                    GameBannerArt(
+                                                        banner = banner,
+                                                        icon = game.icon,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        showFallbackEmblem = false,
+                                                    )
+                                                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.54f)))
+                                                    Row(
+                                                        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        game.icon?.let {
+                                                            Image(it, null, Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
+                                                        }
+                                                        Column(Modifier.weight(1f)) {
+                                                            Text(game.label, style = label(13.sp, 650), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            if (showBadges) {
+                                                                Text(
+                                                                    game.fpsAvg?.let { String.format(Locale.US, "%.0f FPS · %s", it, game.thermalLabel) } ?: game.thermalLabel,
+                                                                    style = label(10.sp, 500),
+                                                                    color = Color.White.copy(alpha = 0.80f),
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                        }
+                                                        RoundButton(R.drawable.sym_play_arrow, "Play ${game.label}", { launchGame(ctx, game.packageName) }, size = 30.dp, active = true)
+                                                        RoundButton(R.drawable.sym_tune, "Tune ${game.label}", { GameActivity.start(ctx, game.packageName) }, size = 30.dp)
+                                                    }
+                                                }
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                // Carousel: 2-pane widescreen Hero Showcase + 16:9 Banner Dock
+                                Column(Modifier.fillMaxSize()) {
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        key = { idx -> games.getOrNull(idx)?.packageName ?: idx },
+                                    ) { page ->
+                                        val game = games[page]
+                                        val stageBanner = rememberBanner(game.packageName, deps, reqW = 720)
+                                        Row(
+                                            Modifier.fillMaxSize().padding(vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                        ) {
+                                            Column(
+                                                Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Text(
+                                                    game.label,
+                                                    style = label(30.sp, 700),
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (showBadges) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        SpecPill(game.thermalLabel)
+                                                        SpecPill(game.resolutionLabel)
+                                                        game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.1f FPS", it)) }
+                                                        if (game.isLive) SpecPill("Playing", highlight = true)
+                                                    }
+                                                }
                                                 SplitActionButton(
                                                     primaryLabel = "Play",
                                                     primaryIcon = R.drawable.sym_play_arrow,
@@ -760,130 +998,66 @@ private fun LandscapeLibrary(
                                                     secondaryIcon = R.drawable.sym_tune,
                                                     secondaryDesc = "Tune ${game.label}",
                                                     onSecondary = { GameActivity.start(ctx, game.packageName) },
-                                                    height = 36.dp,
+                                                    height = 44.dp,
                                                 )
                                             }
-                                        }
-                                    }
-                                }
-                            }
-                        }
 
-                        "split_grid" -> {
-                            // Split Grid: 2-row horizontal scrollable arcade grid
-                            val cols = games.chunked(2)
-                            LazyRow(
-                                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                items(cols, key = { it.first().packageName }) { pair ->
-                                    Column(
-                                        Modifier.width(204.dp).fillMaxHeight(),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        pair.forEach { game ->
-                                            val banner = rememberBanner(game.packageName, deps, reqW = 480)
+                                            // Widescreen 16:9 Hero Showcase Card
                                             Box(
                                                 Modifier
-                                                    .weight(1f)
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(18.dp))
-                                                    .background(cs.surfaceContainer)
-                                                    .clickable { GameActivity.start(ctx, game.packageName) },
+                                                    .width(248.dp)
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(22.dp))
+                                                    .border(1.5.dp, cs.primary.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                                                    .clickable {
+                                                        haptics.play(HapticToken.TapLight)
+                                                        GameActivity.start(ctx, game.packageName)
+                                                    },
                                             ) {
-                                                if (banner != null) {
-                                                    Image(banner, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.52f)))
-                                                }
-                                                Row(
-                                                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    game.icon?.let {
-                                                        Image(it, null, Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
-                                                    }
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text(game.label, style = label(13.sp, 650), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        if (showBadges) {
-                                                            Text(
-                                                                game.fpsAvg?.let { String.format(Locale.US, "%.0f FPS · %s", it, game.thermalLabel) } ?: game.thermalLabel,
-                                                                style = label(10.sp, 500),
-                                                                color = Color.White.copy(alpha = 0.78f),
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                            )
-                                                        }
-                                                    }
-                                                    RoundButton(R.drawable.sym_play_arrow, "Play ${game.label}", { launchGame(ctx, game.packageName) }, size = 30.dp, active = true)
-                                                    RoundButton(R.drawable.sym_tune, "Tune ${game.label}", { GameActivity.start(ctx, game.packageName) }, size = 30.dp)
+                                                GameBannerArt(
+                                                    banner = stageBanner,
+                                                    icon = game.icon,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    showFallbackEmblem = true,
+                                                    emblemSize = 48.dp,
+                                                )
+                                                game.icon?.let {
+                                                    Image(
+                                                        it,
+                                                        null,
+                                                        Modifier
+                                                            .align(Alignment.BottomStart)
+                                                            .padding(10.dp)
+                                                            .size(32.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                                                    )
                                                 }
                                             }
                                         }
-                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                                     }
-                                }
-                            }
-                        }
 
-                        else -> {
-                            HorizontalPager(
-                                state = pagerState,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                key = { idx -> games.getOrNull(idx)?.packageName ?: idx },
-                            ) { page ->
-                                val game = games[page]
-                                Column(
-                                    Modifier.fillMaxSize(),
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text(
-                                            game.label,
-                                            style = label(32.sp, 700),
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (showBadges) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                SpecPill(game.thermalLabel)
-                                                SpecPill(game.resolutionLabel)
-                                                game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.1f FPS", it)) }
-                                                if (game.isLive) SpecPill("Playing", highlight = true)
-                                            }
+                                    // Bottom 16:9 widescreen banner console dock synced with HorizontalPager
+                                    LazyRow(
+                                        state = dockState,
+                                        contentPadding = PaddingValues(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Bottom,
+                                    ) {
+                                        itemsIndexed(games, key = { _, g -> g.packageName }) { index, game ->
+                                            val active = index == activeIndex
+                                            DockBannerTile(
+                                                game = game,
+                                                deps = deps,
+                                                active = active,
+                                                onClick = {
+                                                    haptics.play(HapticToken.TapLight)
+                                                    if (active) launchGame(ctx, game.packageName)
+                                                    else scope.launch { pagerState.animateScrollToPage(index) }
+                                                },
+                                            )
                                         }
-                                        SplitActionButton(
-                                            primaryLabel = "Play",
-                                            primaryIcon = R.drawable.sym_play_arrow,
-                                            onPrimary = { launchGame(ctx, game.packageName) },
-                                            secondaryIcon = R.drawable.sym_tune,
-                                            secondaryDesc = "Tune ${game.label}",
-                                            onSecondary = { GameActivity.start(ctx, game.packageName) },
-                                            height = 44.dp,
-                                        )
                                     }
-                                }
-                            }
-
-                            // Bottom 1:1 app icon console dock synced with HorizontalPager.
-                            LazyRow(
-                                state = dockState,
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.Bottom,
-                            ) {
-                                itemsIndexed(games, key = { _, g -> g.packageName }) { index, game ->
-                                    val active = index == activeIndex
-                                    DockIconTile(
-                                        game = game,
-                                        active = active,
-                                        onClick = {
-                                            if (active) launchGame(ctx, game.packageName)
-                                            else scope.launch { pagerState.animateScrollToPage(index) }
-                                        },
-                                    )
                                 }
                             }
                         }
@@ -896,24 +1070,62 @@ private fun LandscapeLibrary(
     }
 }
 
+/** 16:9 widescreen mini-banner tile for the Landscape Carousel dock. */
 @Composable
-private fun DockIconTile(game: GameEntry, active: Boolean, onClick: () -> Unit) {
+private fun DockBannerTile(
+    game: GameEntry,
+    deps: LibraryDeps,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
-    val size by animateDpAsState(if (active) 64.dp else 56.dp, Kit.default(), label = "dock_sz")
+    val banner = rememberBanner(game.packageName, deps, reqW = 480)
+    val tileW by animateDpAsState(if (active) 116.dp else 92.dp, Kit.default(), label = "dock_w")
+    val tileH by animateDpAsState(if (active) 65.dp else 52.dp, Kit.default(), label = "dock_h")
+
     Column(
-        Modifier.width(72.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
+        Modifier
+            .width(tileW)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
-            Modifier.size(size)
-                .clip(RoundedCornerShape(18.dp))
-                .background(cs.surfaceContainerHigh)
-                .then(if (active) Modifier.border(2.dp, cs.primary, RoundedCornerShape(18.dp)) else Modifier),
-            contentAlignment = Alignment.Center,
+            Modifier
+                .width(tileW)
+                .height(tileH)
+                .clip(RoundedCornerShape(14.dp))
+                .then(if (active) Modifier.border(2.dp, cs.primary, RoundedCornerShape(14.dp)) else Modifier),
         ) {
+            GameBannerArt(
+                banner = banner,
+                icon = game.icon,
+                modifier = Modifier.fillMaxSize(),
+                showFallbackEmblem = true,
+                emblemSize = if (active) 28.dp else 22.dp,
+            )
             game.icon?.let {
-                Image(it, null, Modifier.fillMaxSize().padding(if (active) 4.dp else 0.dp).clip(RoundedCornerShape(14.dp)))
+                Image(
+                    it,
+                    null,
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(5.dp)
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+            }
+            if (game.isLive) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(cs.primary),
+                )
             }
         }
         Text(
@@ -1016,8 +1228,8 @@ private fun AddGameSheet(deps: LibraryDeps, existing: Set<String>, onDone: () ->
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(filtered, key = { it.packageName }) { app ->
-                    val bmp by produceState<ImageBitmap?>(null, app.packageName) {
-                        value = withContext(Dispatchers.IO) { deps.icons().icon(app.packageName, 96) }
+                    val bmp by produceState(deps.icons().peekIcon(app.packageName, 96), app.packageName) {
+                        if (value == null) value = withContext(Dispatchers.IO) { deps.icons().icon(app.packageName, 96) }
                     }
                     val haptics = LocalPentasHaptics.current
                     Row(

@@ -7,6 +7,7 @@ package org.yasvara.pentas.charging
 import org.yasvara.pentas.thermal.KernelNodeIO
 import org.yasvara.pentas.thermal.ThermalNodes
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
@@ -61,6 +62,8 @@ data class ChargeReadings(
     companion object {
         private const val GAUGE_PATH = "/sys/class/power_supply/battery/temp"
         private const val THERMAL_ROOT = "/sys/class/thermal"
+        /** Cached sensor type -> thermal_zone path (empty string = absent). */
+        private val zoneCache = ConcurrentHashMap<String, String>()
 
         fun read(dynamics: ChargeDynamics = ChargeDynamics()): ChargeReadings {
             val batt = uevent("battery")
@@ -125,23 +128,24 @@ data class ChargeReadings(
          */
         private fun readSensor(name: String): Float? {
             if (name == "battery") {
-                return readFile(GAUGE_PATH)?.let { it / 10f }
+                return KernelNodeIO.readLong(GAUGE_PATH)?.let { it / 10f }
             }
             val zone = zoneByType(name) ?: return null
-            return readFile("$zone/temp")?.let { it / 1000f }
+            return KernelNodeIO.readLong("$zone/temp")?.let { it / 1000f }
         }
 
-        private fun zoneByType(type: String): String? =
-            runCatching {
-                File(THERMAL_ROOT).listFiles { f -> f.name.startsWith("thermal_zone") }
-                    ?.firstOrNull { readText("${it.path}/type") == type }
-                    ?.path
-            }.getOrNull()
+        private fun zoneByType(type: String): String? {
+            val cached = zoneCache.getOrPut(type) {
+                runCatching {
+                    File(THERMAL_ROOT).listFiles { f -> f.name.startsWith("thermal_zone") }
+                        ?.firstOrNull { readText("${it.path}/type") == type }
+                        ?.path
+                }.getOrNull().orEmpty()
+            }
+            return cached.takeIf { it.isNotEmpty() }
+        }
 
         private fun readText(path: String): String? =
             runCatching { File(path).readText().trim() }.getOrNull()
-
-        private fun readFile(path: String): Float? =
-            readText(path)?.toFloatOrNull()
     }
 }

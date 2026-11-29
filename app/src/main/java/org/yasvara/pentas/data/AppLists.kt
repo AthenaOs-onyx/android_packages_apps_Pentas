@@ -59,8 +59,11 @@ class AppLists @Inject constructor(@ApplicationContext private val context: Cont
     /** Installed games with a launcher entry. Blocking: call off main. */
     fun games(): List<String> {
         val state = state()
-        return pm.getInstalledApplications(0)
-            .filter { state.kindOf(it.traits()) == AppKind.GAME && pm.getLaunchIntentForPackage(it.packageName) != null }
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(launcher, 0)
+            .mapNotNull { it.activityInfo?.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName != context.packageName && state.kindOf(it.traits()) == AppKind.GAME }
             .map { it.packageName }
     }
 

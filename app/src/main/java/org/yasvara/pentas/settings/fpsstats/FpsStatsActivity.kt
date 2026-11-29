@@ -35,7 +35,10 @@ import androidx.compose.ui.unit.*
 import androidx.core.graphics.drawable.toBitmap
 import dagger.hilt.android.AndroidEntryPoint
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.yasvara.pentas.data.fpsstats.SessionListItem
+import org.yasvara.pentas.utils.rememberAppIconCache
 import java.text.SimpleDateFormat
 import java.util.*
 import javax.inject.Inject
@@ -183,11 +186,12 @@ fun SessionRow(
     val sessionDay = dayFormat.format(Date(session.startTimeMs))
     val isToday = today == sessionDay
 
-    // Try loading app icon
-    val appIcon = remember(session.packageName) {
-        try {
-            packageManager.getApplicationIcon(session.packageName).toBitmap(48, 48).asImageBitmap()
-        } catch (_: Exception) { null }
+    // Load app icon asynchronously via shared LRU cache (avoids main-thread decode jank)
+    val iconCache = rememberAppIconCache()
+    val appIcon by produceState(iconCache.peekIcon(session.packageName, 48), session.packageName) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { iconCache.icon(session.packageName, 48) }
+        }
     }
 
     Row(
@@ -203,9 +207,10 @@ fun SessionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // App icon
-        if (appIcon != null) {
+        val icon = appIcon
+        if (icon != null) {
             Image(
-                bitmap = appIcon,
+                bitmap = icon,
                 contentDescription = session.appName,
                 modifier = Modifier
                     .size(40.dp)

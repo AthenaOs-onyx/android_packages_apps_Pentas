@@ -4,9 +4,6 @@
  */
 package org.yasvara.pentas.app
 
-import org.yasvara.pentas.ui.kit.HapticToken
-import org.yasvara.pentas.ui.kit.LocalPentasHaptics
-
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -45,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,8 +60,10 @@ import org.yasvara.pentas.data.AppListState
 import org.yasvara.pentas.data.AppLists
 import org.yasvara.pentas.ui.kit.Block
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.ListItem
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.Section
 import org.yasvara.pentas.ui.kit.Segmented
@@ -111,13 +109,30 @@ private fun AppListsScreen(initial: AppKind, finish: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(initial) }
     var rev by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+
     val snap by produceState(Snapshot(), rev) {
         value = withContext(Dispatchers.IO) { Snapshot(lists.rows(), lists.state()) }
     }
     val set = { pkg: String, kind: AppKind -> lists.setKind(pkg, kind); rev++ }
 
-    val members = snap.rows.filter { it.kind == tab }
-    val removed = snap.rows.filter { it.kind == AppKind.NONE && snap.state.removed(it.app, tab) }
+    val allMembers = remember(snap.rows, tab) { snap.rows.filter { it.kind == tab } }
+    val allRemoved = remember(snap.rows, snap.state, tab) {
+        snap.rows.filter { it.kind == AppKind.NONE && snap.state.removed(it.app, tab) }
+    }
+    val trimmed = filterQuery.trim()
+    val members = remember(allMembers, trimmed) {
+        if (trimmed.isEmpty()) allMembers
+        else allMembers.filter {
+            it.label.contains(trimmed, ignoreCase = true) || it.app.pkg.contains(trimmed, ignoreCase = true)
+        }
+    }
+    val removed = remember(allRemoved, trimmed) {
+        if (trimmed.isEmpty()) allRemoved
+        else allRemoved.filter {
+            it.label.contains(trimmed, ignoreCase = true) || it.app.pkg.contains(trimmed, ignoreCase = true)
+        }
+    }
     val own = if (tab == AppKind.GAME) snap.state.games else snap.state.videos
 
     Screen("Game & video apps", onBack = finish, actions = {
@@ -126,22 +141,77 @@ private fun AppListsScreen(initial: AppKind, finish: () -> Unit) {
         Segmented(
             listOf("Games" to AppKind.GAME, "Video" to AppKind.VIDEO), tab, { tab = it }, height = 40.dp,
         )
-        if (tab == AppKind.GAME) Block {
-            SwitchRow("Find games automatically", snap.state.autoGames, { lists.autoGames = it; rev++ })
-            Text("Apps that declare themselves games join the list on their own.",
-                style = label(11.5.sp), color = cs.onSurfaceVariant)
+
+        // Inline search & filter pill directly on the main list screen
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(CircleShape)
+                .background(cs.surfaceContainerHigh)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Glyph(R.drawable.sym_search, cs.onSurfaceVariant, 18.dp)
+            Box(Modifier.weight(1f)) {
+                if (filterQuery.isEmpty()) {
+                    Text(
+                        if (tab == AppKind.GAME) "Filter games..." else "Filter video apps...",
+                        style = label(14.sp),
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+                BasicTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = label(14.sp).copy(color = cs.onSurface),
+                    cursorBrush = SolidColor(cs.primary),
+                )
+            }
+            if (filterQuery.isNotEmpty()) {
+                RoundButton(R.drawable.sym_close, "Clear filter", { filterQuery = "" }, size = 28.dp)
+            }
         }
 
-        Section(if (tab == AppKind.GAME) "Games · ${members.size}" else "Video apps · ${members.size}")
+        if (tab == AppKind.GAME) Block {
+            SwitchRow("Find games automatically", snap.state.autoGames, { lists.autoGames = it; rev++ })
+            Text(
+                "Apps that declare themselves games join the list on their own.",
+                style = label(11.5.sp),
+                color = cs.onSurfaceVariant,
+            )
+        }
+
+        val countHeader = if (trimmed.isEmpty()) "${members.size}" else "${members.size} / ${allMembers.size}"
+        Section(if (tab == AppKind.GAME) "Games · $countHeader" else "Video apps · $countHeader")
         if (members.isEmpty()) {
-            Text(if (tab == AppKind.GAME) "No games yet" else "No video apps yet",
+            Text(
+                when {
+                    trimmed.isNotEmpty() -> "No matching apps"
+                    tab == AppKind.GAME -> "No games yet"
+                    else -> "No video apps yet"
+                },
                 Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
-                style = label(13.sp), color = cs.onSurfaceVariant)
+                style = label(13.sp),
+                color = cs.onSurfaceVariant,
+            )
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             members.forEachIndexed { i, row ->
-                AppRow(row, deps, if (own[row.app.pkg] == true) "Added" else "Found automatically",
-                    i, members.size, R.drawable.sym_close, "Remove") { set(row.app.pkg, AppKind.NONE) }
+                AppRow(
+                    row = row,
+                    deps = deps,
+                    subtitle = if (own[row.app.pkg] == true) "Added · Tap to tune" else "Found automatically · Tap to tune",
+                    index = i,
+                    count = members.size,
+                    action = R.drawable.sym_close,
+                    actionDesc = "Remove",
+                    onClick = { GameActivity.start(ctx, row.app.pkg) },
+                    onAction = { set(row.app.pkg, AppKind.NONE) },
+                )
             }
         }
 
@@ -149,8 +219,17 @@ private fun AppListsScreen(initial: AppKind, finish: () -> Unit) {
             Section("Taken out")
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 removed.forEachIndexed { i, row ->
-                    AppRow(row, deps, "Found automatically, taken out", i, removed.size,
-                        R.drawable.sym_restart_alt, "Put back") { set(row.app.pkg, tab) }
+                    AppRow(
+                        row = row,
+                        deps = deps,
+                        subtitle = "Found automatically, taken out",
+                        index = i,
+                        count = removed.size,
+                        action = R.drawable.sym_restart_alt,
+                        actionDesc = "Put back",
+                        onClick = { GameActivity.start(ctx, row.app.pkg) },
+                        onAction = { set(row.app.pkg, tab) },
+                    )
                 }
             }
         }
@@ -158,7 +237,9 @@ private fun AppListsScreen(initial: AppKind, finish: () -> Unit) {
         Text(
             if (tab == AppKind.GAME) "Games open the game sidebar. Bypass charging set to Games runs while one is in front."
             else "Video and music apps open the video sidebar. Bypass charging set to Games + video also runs for them.",
-            Modifier.padding(start = 4.dp, top = 8.dp), style = label(11.5.sp), color = cs.onSurfaceVariant,
+            Modifier.padding(start = 4.dp, top = 8.dp),
+            style = label(11.5.sp),
+            color = cs.onSurfaceVariant,
         )
     }
 
@@ -179,19 +260,24 @@ private fun AppRow(
     count: Int,
     action: Int,
     actionDesc: String,
+    onClick: () -> Unit,
     onAction: () -> Unit,
 ) {
     ListItem(
-        row.label, Kit.connected(index, count, 24.dp, 6.dp), Modifier.height(60.dp), subtitle = subtitle,
+        title = row.label,
+        shape = Kit.connected(index, count, 24.dp, 6.dp),
+        modifier = Modifier.height(60.dp),
+        subtitle = subtitle,
         leading = { AppIcon(row.app.pkg, deps) },
         trailing = { RoundButton(action, actionDesc, onAction, size = 36.dp) },
+        onClick = onClick,
     )
 }
 
 @Composable
 private fun AppIcon(pkg: String, deps: AppListsDeps) {
-    val bmp by produceState<ImageBitmap?>(null, pkg) {
-        value = withContext(Dispatchers.IO) { deps.icons().icon(pkg, 96) }
+    val bmp by produceState(deps.icons().peekIcon(pkg, 96), pkg) {
+        if (value == null) value = withContext(Dispatchers.IO) { deps.icons().icon(pkg, 96) }
     }
     Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         bmp?.let { Image(it, null, Modifier.size(40.dp)) }
@@ -211,8 +297,12 @@ private fun AddAppSheet(candidates: List<AppLists.Row>, kind: AppKind, deps: App
             Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(if (kind == AppKind.GAME) "Add a game" else "Add a video app",
-                style = label(18.sp, 600), color = cs.onSurface, modifier = Modifier.padding(start = 4.dp))
+            Text(
+                if (kind == AppKind.GAME) "Add a game" else "Add a video app",
+                style = label(18.sp, 600),
+                color = cs.onSurface,
+                modifier = Modifier.padding(start = 4.dp),
+            )
             Row(
                 Modifier.fillMaxWidth().height(48.dp).clip(CircleShape)
                     .background(cs.surfaceContainerHigh).padding(horizontal = 16.dp),
@@ -243,8 +333,13 @@ private fun AddAppSheet(candidates: List<AppLists.Row>, kind: AppKind, deps: App
                     ) {
                         AppIcon(row.app.pkg, deps)
                         Column(Modifier.weight(1f)) {
-                            Text(row.label, style = label(15.sp, 550), color = cs.onSurface,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                row.label,
+                                style = label(15.sp, 550),
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             when (row.kind) {
                                 AppKind.GAME -> "Moves out of games"
                                 AppKind.VIDEO -> "Moves out of video apps"

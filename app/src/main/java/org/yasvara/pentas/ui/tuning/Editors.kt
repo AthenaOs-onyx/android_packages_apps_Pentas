@@ -45,7 +45,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.yasvara.pentas.audio.DolbyBridge
 import org.yasvara.pentas.data.AngleDriver
 import org.yasvara.pentas.data.PerAppSettingStore
@@ -228,8 +230,11 @@ fun ClockEditor(perf: PerfTuner, profile: PerfTuner.PerfProfile, editable: Boole
     var gpuCap by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
-            live = perf.cpuClusters.associate { it.policyIndex to perf.cpuLiveMaxKhz(it) }
-            gpuCap = perf.gpuLiveMaxHz()
+            val (cpuLive, gpuLive) = withContext(Dispatchers.IO) {
+                perf.cpuClusters.associate { it.policyIndex to perf.cpuLiveMaxKhz(it) } to perf.gpuLiveMaxHz()
+            }
+            live = cpuLive
+            gpuCap = gpuLive
             delay(1500)
         }
     }
@@ -248,7 +253,7 @@ fun ClockEditor(perf: PerfTuner, profile: PerfTuner.PerfProfile, editable: Boole
     val gpu = perf.gpuInfo
     if (gpu.availableHz.size > 1) Block(padding = 10.dp) {
         ClockRange(
-            "GPU", gpu.availableHz.sorted(), profile.gpuMinHz ?: gpu.hwMinHz, profile.gpuMaxHz ?: gpu.hwMaxHz, gpuCap,
+            "GPU", gpu.availableHz, profile.gpuMinHz ?: gpu.hwMinHz, profile.gpuMaxHz ?: gpu.hwMaxHz, gpuCap,
             editable, format = { "${it / 1_000_000}" }, unit = "MHz",
         ) { lo, hi ->
             onCommit(profile.copy(gpuMinHz = lo.takeIf { it != gpu.hwMinHz }, gpuMaxHz = hi.takeIf { it != gpu.hwMaxHz }))
