@@ -19,18 +19,21 @@ object FramefxBroker {
     private const val GET_SECTION = 3
     private const val STATUS = 4
 
-    // Sections that arm a game: Luwes, Kelir, upscaling written on, and Lapis with its text tap.
-    // Otherwise Lapis and upscaling off only qualify what those run with: kept alone, they would arm
-    // the game for nothing.
+    // Sections that arm a game: Luwes, Kelir, Lepas, upscaling written on, and Lapis with its text
+    // or sound tap. Otherwise Lapis and upscaling off only qualify what those run with: kept alone,
+    // they would arm the game for nothing.
     private const val LUWES = 1
     private const val KELIR = 2
     private const val LAPIS = 3
     private const val UPSCALE = 4
     private const val VIDEO_KELIR = 6
     private const val VIDEO = 7
+    private const val LEPAS = 8
     private const val UPSCALE_MODE = 1  // 0 is off, whatever filter and sharpness it carries
     private const val LAPIS_FLAGS = 2
     private const val LAPIS_TEXT_TAP = 2
+    private const val LAPIS_SOUND_TAP = 8
+    private const val LAPIS_ARMS = LAPIS_TEXT_TAP or LAPIS_SOUND_TAP
 
     /**
      * Empty bytes remove the section; a package left without sections is disarmed. A section
@@ -51,12 +54,13 @@ object FramefxBroker {
     fun armedFor(pkg: String): Boolean = getSection(pkg, LUWES) != null || getSection(pkg, KELIR) != null
 
     private fun arms(id: Int, bytes: ByteArray) =
-        id == LUWES || id == KELIR || id == VIDEO_KELIR || id == VIDEO ||
+        id == LUWES || id == KELIR || id == LEPAS || id == VIDEO_KELIR || id == VIDEO ||
             (id == UPSCALE && bytes.getOrNull(UPSCALE_MODE)?.toInt() != 0) ||
-            (id == LAPIS && bytes.size > LAPIS_FLAGS && bytes[LAPIS_FLAGS].toInt() and LAPIS_TEXT_TAP != 0)
+            (id == LAPIS && bytes.size > LAPIS_FLAGS && bytes[LAPIS_FLAGS].toInt() and LAPIS_ARMS != 0)
 
     private fun armed(pkg: String) =
-        armedFor(pkg) || getSection(pkg, VIDEO_KELIR) != null || getSection(pkg, VIDEO) != null ||
+        armedFor(pkg) || getSection(pkg, LEPAS) != null || getSection(pkg, VIDEO_KELIR) != null ||
+            getSection(pkg, VIDEO) != null ||
             getSection(pkg, UPSCALE)?.let { arms(UPSCALE, it) } == true ||
             getSection(pkg, LAPIS)?.let { arms(LAPIS, it) } == true
 

@@ -148,15 +148,15 @@ fun Section(text: String, modifier: Modifier = Modifier) {
 
 /** Honest scope tag next to a control: when the change takes effect. */
 @Composable
-fun Tag(text: String, warn: Boolean = false) {
+fun Tag(text: String, warn: Boolean = false, risk: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     Text(
         text,
         Modifier.clip(RoundedCornerShape(6.dp))
-            .background(if (warn) cs.tertiaryContainer else cs.surfaceContainerHighest)
+            .background(when { risk -> cs.errorContainer; warn -> cs.tertiaryContainer; else -> cs.surfaceContainerHighest })
             .padding(horizontal = 6.dp, vertical = 1.dp),
         style = label(10.sp, 600),
-        color = if (warn) cs.onTertiaryContainer else cs.onSurfaceVariant,
+        color = when { risk -> cs.onErrorContainer; warn -> cs.onTertiaryContainer; else -> cs.onSurfaceVariant },
     )
 }
 

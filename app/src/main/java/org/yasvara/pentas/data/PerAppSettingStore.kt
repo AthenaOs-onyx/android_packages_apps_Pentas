@@ -46,6 +46,10 @@ class PerAppSettingStore @Inject constructor(
     /** Hentak 4D haptics; system_server arms the session game from these keys. */
     fun hentakMode(pkg: String) = io.getPerAppInt(KEY_HENTAK, pkg, HENTAK_OFF)
     fun setHentakMode(pkg: String, mode: Int) = io.putPerApp(KEY_HENTAK, pkg, mode.takeIf { it != HENTAK_OFF })
+    /** Where Hentak's hits come from: the mix, the game's engine calls, or those by code patches. */
+    fun hentakSource(pkg: String) = io.getPerAppInt(KEY_HENTAK_SOURCE, pkg, defaultHentakSource(pkg))
+    fun setHentakSource(pkg: String, source: Int) =
+        io.putPerApp(KEY_HENTAK_SOURCE, pkg, source.takeIf { it != defaultHentakSource(pkg) })
     fun hentakSensitivity(pkg: String) = io.getPerAppString(KEY_HENTAK_SENS, pkg, "1.0").toFloatOrNull() ?: 1f
     fun setHentakSensitivity(pkg: String, sens: Float) =
         io.putPerApp(KEY_HENTAK_SENS, pkg, "%.1f".format(java.util.Locale.ROOT, sens).takeIf { it != "1.0" })
@@ -92,7 +96,7 @@ class PerAppSettingStore @Inject constructor(
     }
 
     fun removeAllForPackage(pkg: String) {
-        listOf(KEY_RESOLUTION, KEY_DISPLAY_STYLE, ThermalProfiles.KEY_APP_PROFILES, KEY_HENTAK, KEY_HENTAK_SENS).forEach { io.putPerApp(it, pkg, null) }
+        listOf(KEY_RESOLUTION, KEY_DISPLAY_STYLE, ThermalProfiles.KEY_APP_PROFILES, KEY_HENTAK, KEY_HENTAK_SENS, KEY_HENTAK_SOURCE).forEach { io.putPerApp(it, pkg, null) }
         touch.removeAll(pkg)
         setGpuComposition(pkg, false)
         luwes.clear(pkg)
@@ -107,5 +111,12 @@ class PerAppSettingStore @Inject constructor(
         const val HENTAK_OFF = 0
         const val HENTAK_ON = 1
         const val HENTAK_STRONG = 2
+        const val KEY_HENTAK_SOURCE = "pentas_hentak_source"
+        const val SOURCE_AUDIO = 0
+        const val SOURCE_EVENTS = 1
+        const val SOURCE_PATCH = 2
+        /** Games whose anti-cheat watches their process closely; HentakService holds the same list. */
+        private val AUDIO_ONLY_BY_DEFAULT = setOf("com.garena.game.df", "com.proxima.dfm", "com.tencent.tmgp.dfm")
+        fun defaultHentakSource(pkg: String) = if (pkg in AUDIO_ONLY_BY_DEFAULT) SOURCE_AUDIO else SOURCE_EVENTS
     }
 }

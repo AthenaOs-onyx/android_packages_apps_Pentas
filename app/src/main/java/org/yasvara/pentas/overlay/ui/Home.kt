@@ -15,6 +15,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +78,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.yasvara.pentas.R
 import org.yasvara.pentas.app.GameActivity
+import org.yasvara.pentas.data.PerAppSettingStore
+import org.yasvara.pentas.framefx.FramefxBroker
+import org.yasvara.pentas.lepas.LepasSettings
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Page
 import org.yasvara.pentas.overlay.tiles.TileAction
@@ -93,6 +98,7 @@ import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.kit.num
 import org.yasvara.pentas.ui.kit.rememberLinearReorderState
 import org.yasvara.pentas.ui.kit.segmentShape
+import org.yasvara.pentas.ui.tuning.rememberTuning
 import kotlin.math.abs
 
 @Composable
@@ -210,60 +216,56 @@ private fun Header() {
     }
 
     Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(rememberClock(), style = num(13.sp, 560), color = cs.onSurface, modifier = Modifier.padding(start = 4.dp))
-        Row(
-            Modifier.height(24.dp).clip(CircleShape).background(chipBg)
-                .then(if (bypassEnabled && !bypassEngaged) Modifier.border(1.dp, cs.primary.copy(alpha = 0.45f), CircleShape) else Modifier)
-                .combinedClickable(
-                    onLongClick = { o.state.open(Page.BATTERY) },
-                    onClick = {
-                        if (!canBypass) o.state.open(Page.BATTERY) else {
-                            bypassMode = if (bypassEnabled) ThermalNodes.BYPASS_MODE_OFF else ThermalNodes.BYPASS_MODE_FORCE
-                            Settings.System.putIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, bypassMode, UserHandle.USER_CURRENT)
-                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        }
-                    },
-                ).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            BatteryGlyph(
-                level = s.batteryCapacity,
-                charging = s.batteryCharging,
-                bypass = bypassEnabled,
-                bypassEngaged = bypassEngaged,
-                draining = bypassDraining,
-            )
-            Text(
-                "${s.batteryCapacity}%",
-                style = num(11.5.sp, 600),
-                color = chipFg,
-                maxLines = 1,
-            )
-            val flowText = when {
-                bypassDraining -> "BP ↓%.1fW".format(s.batteryPowerW)
-                bypassEngaged && s.batteryPowerW >= 0.3f -> "BP %s%.1fW".format(if (s.batteryCharging) "+" else "−", s.batteryPowerW)
-                bypassEngaged -> if (bypassLive.state == ThermalNodes.BYPASS_ST_CP_BYPASS) "BP CP" else "BP 0W"
-                bypassEnabled -> "BP · %s%.1fW".format(if (s.batteryCharging) "+" else "−", s.batteryPowerW)
-                else -> (if (s.batteryCharging) "+" else "−") + "%.1f W".format(s.batteryPowerW)
+        // Clock and battery take what the buttons leave; the chip ellipsizes before a button goes.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(rememberClock(), style = num(13.sp, 560), color = cs.onSurface, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+            Row(
+                Modifier.weight(1f, fill = false).height(24.dp).clip(CircleShape).background(chipBg)
+                    .then(if (bypassEnabled && !bypassEngaged) Modifier.border(1.dp, cs.primary.copy(alpha = 0.45f), CircleShape) else Modifier)
+                    .combinedClickable(
+                        onLongClick = { o.state.open(Page.BATTERY) },
+                        onClick = {
+                            if (!canBypass) o.state.open(Page.BATTERY) else {
+                                bypassMode = if (bypassEnabled) ThermalNodes.BYPASS_MODE_OFF else ThermalNodes.BYPASS_MODE_FORCE
+                                Settings.System.putIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, bypassMode, UserHandle.USER_CURRENT)
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            }
+                        },
+                    ).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                BatteryGlyph(
+                    level = s.batteryCapacity,
+                    charging = s.batteryCharging,
+                    bypass = bypassEnabled,
+                    bypassEngaged = bypassEngaged,
+                    draining = bypassDraining,
+                )
+                Text(
+                    "${s.batteryCapacity}%",
+                    style = num(11.5.sp, 600),
+                    color = chipFg,
+                    maxLines = 1,
+                )
+                val flowText = when {
+                    bypassDraining -> "BP ↓%.1fW".format(s.batteryPowerW)
+                    bypassEngaged && s.batteryPowerW >= 0.3f -> "BP %s%.1fW".format(if (s.batteryCharging) "+" else "−", s.batteryPowerW)
+                    bypassEngaged -> if (bypassLive.state == ThermalNodes.BYPASS_ST_CP_BYPASS) "BP CP" else "BP 0W"
+                    bypassEnabled -> "BP · %s%.1fW".format(if (s.batteryCharging) "+" else "−", s.batteryPowerW)
+                    else -> (if (s.batteryCharging) "+" else "−") + "%.1f W".format(s.batteryPowerW)
+                }
+                Text(
+                    "$flowText · %.0f°".format(s.batteryTempC),
+                    style = label(10.5.sp, if (bypassEnabled) 600 else 500),
+                    color = subFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                "$flowText · %.0f°".format(s.batteryTempC),
-                style = label(10.5.sp, if (bypassEnabled) 600 else 500),
-                color = subFg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
-        Spacer(Modifier.weight(1f))
         RoundButton(R.drawable.sym_tune, "Tuner", { o.state.tuner(o.state.tunerTab.value) })
         RoundButton(R.drawable.sym_edit, "Edit", { o.state.open(Page.EDIT) })
-        RoundButton(R.drawable.sym_settings, "Settings", {
-            ctx.startActivity(
-                Intent(ctx, GameActivity::class.java)
-                    .putExtra(GameActivity.EXTRA_PACKAGE, o.pkg)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        })
+        GameSettingsButton()
     }
 }
 
@@ -539,3 +541,56 @@ private fun Tools(shown: (TileAction) -> Boolean = { true }) {
 internal const val SWIPE_PX = 48f
 
 internal fun swiped(dx: Float) = abs(dx) >= SWIPE_PX
+
+/**
+ * The game's own settings, badged when a feature on for it reaches into it: amber for its memory
+ * (Lepas, Hentak's game events), red for its code (Hentak's code patch).
+ */
+@Composable
+private fun GameSettingsButton() {
+    val o = LocalOverlay.current
+    val ctx = LocalContext.current
+    val store = rememberTuning().perApp()
+    val page by o.state.page
+    val pkg = o.pkg
+    val tier = remember(pkg, page) {
+        if (pkg == null) return@remember 0
+        val hentak = if (store.hentakMode(pkg) == PerAppSettingStore.HENTAK_OFF) PerAppSettingStore.SOURCE_AUDIO
+            else store.hentakSource(pkg)
+        val lepas = LepasSettings.decode(FramefxBroker.getSection(pkg, LepasSettings.SECTION_ID)).targetFps > 0
+        when {
+            hentak == PerAppSettingStore.SOURCE_PATCH -> 3
+            hentak == PerAppSettingStore.SOURCE_EVENTS || lepas -> 2
+            else -> 0
+        }
+    }
+    val desc = when {
+        tier >= 3 -> "Game settings. Patches the game's code: anti-cheat risk"
+        tier >= 2 -> "Game settings. Changes the game's memory: anti-cheat caution"
+        else -> "Game settings"
+    }
+    Box(Modifier.size(32.dp)) {
+        RoundButton(R.drawable.sym_settings, desc, {
+            ctx.startActivity(
+                Intent(ctx, GameActivity::class.java)
+                    .putExtra(GameActivity.EXTRA_PACKAGE, pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        })
+        if (tier >= 2) {
+            val cs = MaterialTheme.colorScheme
+            // Amber reads as caution in every palette; the theme's tertiary may be any hue.
+            val dark = cs.surface.luminance() < 0.5f
+            val (bg, fg) = when {
+                tier >= 3 -> cs.error to cs.onError
+                dark -> Color(0xFFFFB951) to Color(0xFF261A00)
+                else -> Color(0xFF7C5800) to Color.White
+            }
+            Box(
+                Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(15.dp)
+                    .clip(CircleShape).background(bg).border(1.5.dp, cs.surface, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Glyph(R.drawable.sym_gpp_maybe, fg, 10.dp) }
+        }
+    }
+}

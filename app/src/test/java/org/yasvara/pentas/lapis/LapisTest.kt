@@ -34,7 +34,8 @@ class LapisTest {
     fun anythingMalformedIsOffLikeTheEngine() {
         for (bytes in listOf(
             byteArrayOf(1, 1, 0), byteArrayOf(1, 1, 0, 0, 0), byteArrayOf(2, 1, 0, 0),
-            byteArrayOf(1, 2, 0, 0), byteArrayOf(1, 1, 8, 0), byteArrayOf(1, 1, 0, 1),
+            byteArrayOf(1, 2, 0, 0), byteArrayOf(1, 1, 0x20, 0), byteArrayOf(1, 1, 0x80.toByte(), 0),
+            byteArrayOf(1, 1, 0, 1),
         )) {
             assertFalse(LapisSettings.decode(bytes).on)
         }
@@ -86,6 +87,30 @@ class LapisTest {
         assertArrayEquals(byteArrayOf(1, 1, 2, 0), tapped.encode())
         assertEquals(tapped, LapisSettings.decode(tapped.encode()))
         assertEquals(LapisSettings(hideHud = true, textTap = true), LapisSettings.decode(byteArrayOf(1, 1, 3, 0)))
-        assertEquals(LapisSettings.Mode.OFF, LapisSettings.decode(byteArrayOf(1, 1, 8, 0)).mode)
+        assertEquals(LapisSettings.Mode.OFF, LapisSettings.decode(byteArrayOf(1, 1, 0x20, 0)).mode)
+    }
+
+    @Test
+    fun soundTapRoundTripsAndPreservesModeAndFlags() {
+        val tapped = LapisSettings.decode(byteArrayOf(1, 1, 8, 0))
+        assertTrue(tapped.on && tapped.soundTap && !tapped.soundPatch)
+        assertArrayEquals(byteArrayOf(1, 1, 8, 0), tapped.encode())
+
+        val patched = LapisSettings.decode(byteArrayOf(1, 1, 24, 0))
+        assertTrue(patched.on && patched.soundTap && patched.soundPatch)
+        assertArrayEquals(byteArrayOf(1, 1, 24, 0), patched.encode())
+
+        val patchAlone = LapisSettings.decode(byteArrayOf(1, 1, 16, 0))
+        assertTrue(patchAlone.on && !patchAlone.soundTap && !patchAlone.soundPatch)
+        assertEquals(0, patchAlone.encode().size)
+
+        // Editing Hide HUD or Whole screen on a Hentak-tapped game keeps Auto mode and sound flags.
+        val withHud = tapped.copy(hideHud = true)
+        assertArrayEquals(byteArrayOf(1, 1, 9, 0), withHud.encode())
+        assertArrayEquals(byteArrayOf(1, 1, 8, 0), withHud.copy(hideHud = false).encode())
+
+        val withWhole = LapisSettings.decode(byteArrayOf(1, 1, 12, 0))
+        assertTrue(withWhole.on && withWhole.wholeScreen && withWhole.soundTap)
+        assertArrayEquals(byteArrayOf(1, 1, 8, 0), withWhole.copy(wholeScreen = false).encode())
     }
 }

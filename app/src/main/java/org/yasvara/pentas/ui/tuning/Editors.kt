@@ -76,6 +76,10 @@ private const val ALIH_TARGET = "alih_target_language"
 
 @Composable fun LiveTag() = Tag("Live")
 @Composable fun RestartTag() = Tag("Restart", warn = true)
+/** How far a feature reaches into the game, for its anti-cheat: nothing, its memory, its code. */
+@Composable fun SafeTag() = Tag("Safe")
+@Composable fun CautionTag() = Tag("Caution", warn = true)
+@Composable fun RiskTag() = Tag("Risk", risk = true)
 
 // ── graphics ──────────────────────────────────────────────────────────────
 
@@ -345,6 +349,7 @@ private fun HentakEditor(pkg: String) {
     val store = rememberTuning().perApp()
     var mode by remember(pkg) { mutableIntStateOf(store.hentakMode(pkg)) }
     var sens by remember(pkg) { mutableFloatStateOf(store.hentakSensitivity(pkg)) }
+    var source by remember(pkg) { mutableIntStateOf(store.hentakSource(pkg)) }
     Block(padding = 10.dp) {
         SettingRow("4D haptics", tag = { LiveTag() })
         Segmented(
@@ -353,15 +358,38 @@ private fun HentakEditor(pkg: String) {
             selected = mode, onSelect = { mode = it; store.setHentakMode(pkg, it) },
         )
         if (mode == PerAppSettingStore.HENTAK_OFF) return@Block
+        SettingRow("Source", tag = {
+            when (source) {
+                PerAppSettingStore.SOURCE_AUDIO -> SafeTag()
+                PerAppSettingStore.SOURCE_EVENTS -> CautionTag()
+                else -> RiskTag()
+            }
+            RestartTag()
+        })
+        Segmented(
+            listOf("Audio" to PerAppSettingStore.SOURCE_AUDIO, "Game events" to PerAppSettingStore.SOURCE_EVENTS,
+                "Code patch" to PerAppSettingStore.SOURCE_PATCH),
+            selected = source, onSelect = { source = it; store.setHentakSource(pkg, it) },
+        )
+        Text(
+            when (source) {
+                PerAppSettingStore.SOURCE_AUDIO -> "Listens to the game's sound from outside it: nothing touches the game. " +
+                    "Music with heavy beats can trigger it too."
+                PerAppSettingStore.SOURCE_EVENTS -> "Feels exactly the sounds the game plays, read from its own sound engine. " +
+                    "This changes the game's memory, which anti-cheat may notice."
+                else -> "Also patches the game's code where its sound engine offers no other way in. " +
+                    "Anti-cheat can detect this: use it only on an account you can afford to lose."
+            },
+            style = label(11.sp),
+            color = if (source == PerAppSettingStore.SOURCE_PATCH) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         SettingRow("Sensitivity", value = "%.1f×".format(sens))
         Slider(sens, { sens = it }, range = 0.5f..1.5f, steps = 9, onCommit = { store.setHentakSensitivity(pkg, it) })
         if (mode == PerAppSettingStore.HENTAK_STRONG) {
             Text("Strong drives the motor past its limit: harder hits, more heat and some rattle, and the battery drains faster. " +
                 "Haptics ease off on their own when the motor gets hot.",
                 style = label(11.sp), color = MaterialTheme.colorScheme.tertiary)
-        } else {
-            Text("Follows the game's sound, so music with heavy beats can trigger it too.",
-                style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

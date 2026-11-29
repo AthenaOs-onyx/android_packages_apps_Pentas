@@ -11,8 +11,8 @@ package org.yasvara.pentas.lapis
  * it, or the whole finished screen.
  *
  * On the wire this is the Lapis section of the game's framefx channel
- * (frameworks/libs/framefx/include/framefx/channel.h, "Lapis section v1"). Auto with the HUD
- * shown is no section.
+ * (frameworks/libs/framefx/include/framefx/channel.h, "Lapis section v1"). Auto with no flags is
+ * no section.
  */
 data class LapisSettings(
     val mode: Mode = Mode.AUTO,
@@ -21,6 +21,10 @@ data class LapisSettings(
     val textTap: Boolean = false,
     /** Kelir on the whole screen at the last stage, HUD included, never switching to the 3D. */
     val wholeScreen: Boolean = false,
+    /** Hentak records the game's own sound calls (framefx/sounds). Owned by HentakService. */
+    val soundTap: Boolean = false,
+    /** Hentak may also patch a stripped engine's code for it (only with [soundTap]). */
+    val soundPatch: Boolean = false,
 ) {
     enum class Mode(val wire: Int) { OFF(0), AUTO(1) }
 
@@ -28,11 +32,12 @@ data class LapisSettings(
 
     /** The channel section; empty removes it. */
     fun encode(): ByteArray =
-        if (mode == Mode.AUTO && !hideHud && !textTap && !wholeScreen) {
+        if (mode == Mode.AUTO && !hideHud && !textTap && !wholeScreen && !soundTap) {
             ByteArray(0)
         } else {
             val flags = (if (hideHud) HIDE_HUD else 0) or (if (textTap) TEXT_TAP else 0) or
-                (if (wholeScreen) WHOLE_SCREEN else 0)
+                (if (wholeScreen) WHOLE_SCREEN else 0) or (if (soundTap) SOUND_TAP else 0) or
+                (if (soundTap && soundPatch) SOUND_PATCH else 0)
             byteArrayOf(MAJOR.toByte(), mode.wire.toByte(), flags.toByte(), 0)
         }
 
@@ -44,19 +49,29 @@ data class LapisSettings(
         private const val HIDE_HUD = 1
         const val TEXT_TAP = 2
         private const val WHOLE_SCREEN = 4
-        private const val FLAGS = HIDE_HUD or TEXT_TAP or WHOLE_SCREEN
+        const val SOUND_TAP = 8
+        private const val SOUND_PATCH = 16
+        private const val FLAGS = HIDE_HUD or TEXT_TAP or WHOLE_SCREEN or SOUND_TAP or SOUND_PATCH
 
         /** No section is Auto; like the engine, a malformed one is off. */
         fun decode(bytes: ByteArray?): LapisSettings {
             if (bytes == null || bytes.isEmpty()) return LapisSettings()
-            val mode = Mode.entries.firstOrNull { it.wire == bytes.getOrNull(1)?.toInt() }
-            if (bytes.size != SIZE || bytes[0].toInt() != MAJOR || mode == null ||
-                bytes[2].toInt() and FLAGS.inv() != 0 || bytes[3].toInt() != 0
+            val mode = Mode.entries.firstOrNull { it.wire == bytes.getOrNull(1)?.toInt()?.and(0xff) }
+            val flags = bytes.getOrNull(2)?.toInt()?.and(0xff) ?: 0
+            if (bytes.size != SIZE || bytes[0].toInt() and 0xff != MAJOR || mode == null ||
+                flags and FLAGS.inv() != 0 || bytes[3].toInt() != 0
             ) {
                 return LapisSettings(Mode.OFF)
             }
-            val flags = bytes[2].toInt()
-            return LapisSettings(mode, flags and HIDE_HUD != 0, flags and TEXT_TAP != 0, flags and WHOLE_SCREEN != 0)
+            val soundTap = flags and SOUND_TAP != 0
+            return LapisSettings(
+                mode = mode,
+                hideHud = flags and HIDE_HUD != 0,
+                textTap = flags and TEXT_TAP != 0,
+                wholeScreen = flags and WHOLE_SCREEN != 0,
+                soundTap = soundTap,
+                soundPatch = soundTap && flags and SOUND_PATCH != 0,
+            )
         }
     }
 }

@@ -30,7 +30,7 @@ fun LepasEditor(pkg: String) {
         if (FramefxBroker.setSection(pkg, LepasSettings.SECTION_ID, next.encode())) settings = next
     }
     Block(padding = 10.dp) {
-        SettingRow("Panel rate", tag = { RestartTag() })
+        SettingRow("Panel rate", tag = { if (settings.targetFps > 0) CautionTag(); RestartTag() })
         Segmented(
             LepasSettings.TARGETS.map { (if (it == 0) "Game" else "$it") to it },
             selected = settings.targetFps,
