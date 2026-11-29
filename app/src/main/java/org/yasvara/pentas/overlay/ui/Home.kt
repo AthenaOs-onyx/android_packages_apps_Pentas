@@ -10,7 +10,14 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -59,7 +66,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -181,20 +195,15 @@ private fun Header() {
     val bypassEnabled = bypassMode != ThermalNodes.BYPASS_MODE_OFF
     val bypassEngaged = bypassEnabled && when (bypassLive.state) {
         ThermalNodes.BYPASS_ST_ACTIVE,
+        ThermalNodes.BYPASS_ST_DEFICIT,
+        ThermalNodes.BYPASS_ST_ASSIST,
         ThermalNodes.BYPASS_ST_CP_BYPASS,
         ThermalNodes.BYPASS_ST_FULL -> true
         else -> false
     }
-    val bypassDraining = bypassEnabled && (
-        bypassLive.state == ThermalNodes.BYPASS_ST_DEFICIT ||
-            bypassLive.state == ThermalNodes.BYPASS_ST_ASSIST ||
-            (!bypassEngaged && !s.batteryCharging && s.batteryPowerW > 0.2f) ||
-            bypassLive.drainMa > 80
-        )
 
     val chipBg by animateColorAsState(
         when {
-            bypassDraining -> cs.tertiaryContainer
             bypassEngaged -> cs.primaryContainer
             bypassEnabled -> cs.secondaryContainer
             else -> cs.surfaceContainerHigh
@@ -202,14 +211,12 @@ private fun Header() {
         label = "battBg",
     )
     val chipFg = when {
-        bypassDraining -> cs.onTertiaryContainer
         bypassEngaged -> cs.onPrimaryContainer
         bypassEnabled -> cs.onSecondaryContainer
         else -> cs.onSurface
     }
     val subFg = when {
         s.batteryTempC >= 42f -> cs.error
-        bypassDraining -> cs.onTertiaryContainer
         bypassEngaged -> cs.onPrimaryContainer
         bypassEnabled -> cs.onSecondaryContainer
         else -> cs.onSurfaceVariant
@@ -238,8 +245,7 @@ private fun Header() {
                     level = s.batteryCapacity,
                     charging = s.batteryCharging,
                     bypass = bypassEnabled,
-                    bypassEngaged = bypassEngaged,
-                    draining = bypassDraining,
+                    bypassState = bypassLive.state,
                 )
                 Text(
                     "${s.batteryCapacity}%",
@@ -247,13 +253,7 @@ private fun Header() {
                     color = chipFg,
                     maxLines = 1,
                 )
-                val flowText = when {
-                    bypassDraining -> "BP ↓%.1fW".format(s.batteryPowerW)
-                    bypassEngaged && s.batteryPowerW >= 0.3f -> "BP %s%.1fW".format(if (s.batteryCharging) "+" else "−", s.batteryPowerW)
-                    bypassEngaged -> if (bypassLive.state == ThermalNodes.BYPASS_ST_CP_BYPASS) "BP CP" else "BP 0W"
-                    bypassEnabled -> "BP · %s%.1fW".format(if (s.batteryCharging) "+" else "−", s.batteryPowerW)
-                    else -> (if (s.batteryCharging) "+" else "−") + "%.1f W".format(s.batteryPowerW)
-                }
+                val flowText = (if (s.batteryCharging) "+" else "−") + "%.1f W".format(s.batteryPowerW)
                 Text(
                     "$flowText · %.0f°".format(s.batteryTempC),
                     style = label(10.5.sp, if (bypassEnabled) 600 else 500),
@@ -269,44 +269,190 @@ private fun Header() {
     }
 }
 
-/** Battery outline whose fill reflects charge level, charging, and bypass state. */
+/**
+ * Compact unified battery + bolt glyph (17.5 x 10 dp) whose fill and motion reflect
+ * charge level and kernel bypass state with zero per-frame allocations.
+ */
 @Composable
 private fun BatteryGlyph(
     level: Int,
     charging: Boolean,
     bypass: Boolean = false,
-    bypassEngaged: Boolean = false,
-    draining: Boolean = false,
+    bypassState: Int = ThermalNodes.BYPASS_ST_IDLE,
 ) {
     val cs = MaterialTheme.colorScheme
+    val state = if (bypass) bypassState else ThermalNodes.BYPASS_ST_IDLE
+    val isAssist = bypass && (state == ThermalNodes.BYPASS_ST_ASSIST || state == ThermalNodes.BYPASS_ST_DEFICIT)
+    val isCp = bypass && state == ThermalNodes.BYPASS_ST_CP_BYPASS
+    val isActive = bypass && state == ThermalNodes.BYPASS_ST_ACTIVE
+    val isFull = bypass && state == ThermalNodes.BYPASS_ST_FULL
+    val isEngaged = isActive || isCp || isFull || isAssist
+    val showBolt = isEngaged
+    val animates = isActive || isCp || isAssist
+
     val fill = when {
-        draining -> cs.error
-        bypassEngaged -> cs.primary
+        isAssist -> cs.error
+        isEngaged -> cs.primary
         bypass -> cs.secondary
         charging -> cs.primary
         level <= 15 -> cs.error
         else -> cs.onSurface
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (bypass) {
-            Glyph(
-                R.drawable.sym_bolt,
-                tint = if (draining) cs.error else if (bypassEngaged) cs.primary else cs.onSecondaryContainer,
-                size = 11.dp,
+    val outlineColor = cs.outline
+    val trackColor = cs.surfaceContainerHigh
+
+    // Only attach an InfiniteTransition when the kernel state needs motion; idle/off/full freeze at 0% CPU.
+    val pulseState = if (animates) {
+        val transition = rememberInfiniteTransition(label = "battGlyph")
+        if (isCp) {
+            // Faster two-beat pulse (~700 ms cycle) distinct from buck at compact size.
+            transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 0.25f,
+                animationSpec = infiniteRepeatable(
+                    animation = keyframes {
+                        durationMillis = 700
+                        0.25f at 0
+                        1.0f at 130
+                        0.32f at 260
+                        1.0f at 390
+                        0.25f at 700
+                    },
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "cpTwoBeat",
+            )
+        } else {
+            // Slow buck breath (~1400 ms half-cycle) for ACTIVE and ASSIST.
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "buckBreath",
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(16.dp, 10.dp).clip(RoundedCornerShape(3.dp)).background(cs.outline).padding(1.5.dp)) {
-                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(2.dp)).background(cs.surfaceContainerHigh)) {
-                    Box(
-                        Modifier.fillMaxHeight().fillMaxWidth(level.coerceIn(0, 100) / 100f)
-                            .background(fill)
+    } else null
+
+    val clampedFrac = level.coerceIn(0, 100) / 100f
+
+    Box(
+        Modifier
+            .size(17.5.dp, 10.dp)
+            .drawWithCache {
+                val bodyW = 16.dp.toPx()
+                val bodyH = 10.dp.toPx()
+                val pad = 1.5.dp.toPx()
+                val innerW = bodyW - pad * 2f
+                val innerH = bodyH - pad * 2f
+                val outerCr = CornerRadius(3.dp.toPx())
+                val innerCr = CornerRadius(2.dp.toPx())
+                val nubW = 1.5.dp.toPx()
+                val nubH = 4.dp.toPx()
+                val assistDropPx = 3.dp.toPx()
+
+                val innerClip = Path().apply {
+                    addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            left = pad,
+                            top = pad,
+                            right = pad + innerW,
+                            bottom = pad + innerH,
+                            cornerRadius = innerCr,
+                        )
                     )
                 }
-            }
-            Box(Modifier.size(1.5.dp, 4.dp).background(cs.outline))
-        }
-    }
+
+                // Unified lightning bolt centered inside the 16x10 dp battery body.
+                val boltPath = Path().apply {
+                    moveTo(bodyW * 0.56f, bodyH * 0.12f)
+                    lineTo(bodyW * 0.34f, bodyH * 0.54f)
+                    lineTo(bodyW * 0.50f, bodyH * 0.54f)
+                    lineTo(bodyW * 0.44f, bodyH * 0.88f)
+                    lineTo(bodyW * 0.66f, bodyH * 0.46f)
+                    lineTo(bodyW * 0.50f, bodyH * 0.46f)
+                    close()
+                }
+
+                // Pre-cached double-wavelength vertical wave strip for zero-allocation draw translation.
+                val wl = innerH
+                val amp = 1.1.dp.toPx()
+                val waveStrip = Path().apply {
+                    moveTo(-innerW, -wl)
+                    lineTo(0f, -wl)
+                    var y = -wl
+                    var flip = 1f
+                    while (y < innerH + wl) {
+                        val half = wl * 0.5f
+                        quadraticTo(amp * flip, y + half * 0.5f, 0f, y + half)
+                        y += half
+                        flip = -flip
+                    }
+                    lineTo(-innerW, innerH + wl)
+                    close()
+                }
+
+                onDrawBehind {
+                    val phase = pulseState?.value ?: 1f
+
+                    // 1. Battery shell & positive terminal nub
+                    drawRoundRect(
+                        color = outlineColor,
+                        size = Size(bodyW, bodyH),
+                        cornerRadius = outerCr,
+                    )
+                    drawRect(
+                        color = outlineColor,
+                        topLeft = Offset(bodyW, (bodyH - nubH) * 0.5f),
+                        size = Size(nubW, nubH),
+                    )
+                    drawRoundRect(
+                        color = trackColor,
+                        topLeft = Offset(pad, pad),
+                        size = Size(innerW, innerH),
+                        cornerRadius = innerCr,
+                    )
+
+                    // 2. Capacity fill (eases down a few pixels and back in ASSIST; wave edge when engaged)
+                    val baseFillW = innerW * clampedFrac
+                    val effectiveFillW = if (isAssist) {
+                        (baseFillW - assistDropPx * phase).coerceAtLeast(1.5f)
+                    } else {
+                        baseFillW
+                    }
+
+                    if (effectiveFillW > 0f) {
+                        clipPath(innerClip) {
+                            if (animates && effectiveFillW < innerW - amp) {
+                                translate(left = pad + effectiveFillW, top = (phase - 0.5f) * wl) {
+                                    drawPath(path = waveStrip, color = fill)
+                                }
+                            } else {
+                                drawRect(
+                                    color = fill,
+                                    topLeft = Offset(pad, pad),
+                                    size = Size(effectiveFillW, innerH),
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Unified central bolt (cutout track halo + animated bolt core)
+                    if (showBolt) {
+                        val boltAlpha = when {
+                            isFull -> 1f
+                            isCp -> phase
+                            else -> 0.38f + 0.62f * phase
+                        }
+                        // Dark cutout backing so the bolt stays readable over any capacity fill level
+                        drawPath(path = boltPath, color = trackColor)
+                        drawPath(path = boltPath, color = fill, alpha = boltAlpha)
+                    }
+                }
+            },
+    )
 }
 
 // ── media ─────────────────────────────────────────────────────────────────

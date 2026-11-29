@@ -45,7 +45,7 @@ data class ChargeReadings(
     fun bypassStateLabel(): String = when (bypassState) {
         ThermalNodes.BYPASS_ST_CP_BYPASS -> "CP Direct (98%)"
         ThermalNodes.BYPASS_ST_ACTIVE -> "Buck Active"
-        ThermalNodes.BYPASS_ST_DEFICIT -> "Deficit"
+        ThermalNodes.BYPASS_ST_DEFICIT,
         ThermalNodes.BYPASS_ST_ASSIST -> "Assist"
         ThermalNodes.BYPASS_ST_FULL -> "Full"
         else -> if (bypassMode == ThermalNodes.BYPASS_MODE_OFF) "Off" else "Standby"
