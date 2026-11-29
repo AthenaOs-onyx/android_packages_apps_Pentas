@@ -95,6 +95,22 @@ object ChargingPolicyPresets {
         dynamics = ChargeDynamics(),
     )
 
+    /** Full current from 40 °C to 48 °C, the stock 3 A hot band to 50 °C, nothing above. */
+    private fun hotStep(bands: List<JeitaBand>, fvMv: Int): List<JeitaBand> {
+        val kept = bands.filter { it.tHiC <= 40 }
+        val iterm = bands.firstOrNull()?.itermMa ?: 572
+        return kept +
+            JeitaBand(40, 48, 1, 0, 22000, fvMv, iterm) +
+            JeitaBand(48, 50, 2, 2, 3000, 4400, iterm) +
+            JeitaBand(50, JeitaBand.SENTINEL_HI, 2, 2, 0, 4400, iterm)
+    }
+
+    /** Max 100 W with the kernel JEITA also stepping down at 48 °C. */
+    fun turbo48() = max100w().copy(
+        jeitaNormal = hotStep(STOCK_JEITA_NORMAL, fvMv = 4510),
+        jeitaFfc = hotStep(STOCK_JEITA_FFC, fvMv = 4580),
+    )
+
     /** Gaming Hybrid: SC8581 DIV2 CP-Bypass (>12 W PPS) + 3 A Buck ZDFB v3, hot bands open to 55 °C. */
     fun marathon() = ChargingPolicy(
         jeitaNormal = openHotEnd(STOCK_JEITA_NORMAL, fromC = 40, toC = 55, fccMa = 20000, fvMv = 4510),

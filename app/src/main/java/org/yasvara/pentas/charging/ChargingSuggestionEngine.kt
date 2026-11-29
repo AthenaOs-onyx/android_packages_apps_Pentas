@@ -71,6 +71,15 @@ object ChargingSuggestionEngine {
             policy = ChargingPolicyPresets.max100w(),
         ),
         ChargingSource.Preset(
+            id = "turbo_48c",
+            icon = SymId.RocketLaunch,
+            name = "Turbo 48°C",
+            description = "Full 100W until the cell nears 48°C, then 3A. Fastest, wears the battery faster.",
+            config = ChargingConfig(targetTempC = 46.5f, maxWatt = 100f, aggressiveness = 0),
+            badge = "Hot",
+            policy = ChargingPolicyPresets.turbo48(),
+        ),
+        ChargingSource.Preset(
             id = "gaming_bypass",
             icon = SymId.Speed,
             name = "Gaming Bypass",
@@ -170,11 +179,11 @@ object ChargingSuggestionEngine {
      * 2. High-power (>65 W) curves insert a short high-speed step before entering the smooth
      *    PID cruise zone around [cfg.targetTempC], delivering fast 0→50% bursts while keeping
      *    skin/cell temperature comfortably cool.
-     * 3. Warm protection tiers cap current cleanly as cell temp approaches 44–47 °C.
+     * 3. Warm protection tiers start 2.5 °C above the target (44–48 °C) and cap current hard.
      */
     fun suggestTiers(cfg: ChargingConfig): List<ChargingTier> {
         val maxUa = snapUa(ChargingProfiles.wattToUa(cfg.maxWatt))
-        val targetC = cfg.targetTempC.coerceIn(33f, 45f)
+        val targetC = cfg.targetTempC.coerceIn(33f, 47f)
         val aggr = cfg.aggressiveness.coerceIn(0, 100) / 100f
 
         val ks = (200L + (aggr * 140f).toLong())
@@ -194,7 +203,7 @@ object ChargingSuggestionEngine {
         )
 
         // Cruise entry relative to target temp: cooler priority enters slightly earlier.
-        val cruiseStartC = (targetC - 1.0f - aggr * 1.2f).coerceIn(32f, 42.5f)
+        val cruiseStartC = (targetC - 1.0f - aggr * 1.2f).coerceIn(32f, 45.5f)
         val cruiseHighUa = snapUa((maxUa * (0.86f - aggr * 0.16f)).toLong()).coerceAtMost(maxUa)
         val cruiseMidUa = snapUa((maxUa * (0.62f - aggr * 0.18f)).toLong()).coerceAtMost(cruiseHighUa)
         val cruiseLowUa = snapUa((maxUa * (0.38f - aggr * 0.14f)).toLong()).coerceAtMost(cruiseMidUa)
@@ -226,23 +235,24 @@ object ChargingSuggestionEngine {
         )
 
         // 4) Secondary PID taper band (+2.0 °C above cruise entry).
-        val taperC = (cruiseStartC + 2.5f).coerceAtMost(43.5f)
+        val taperC = (cruiseStartC + 2.5f).coerceAtMost(46.5f)
         if (taperC > cruiseStartC + 0.5f) {
             tiers += ChargingTier(
                 trigMc = ChargingProfiles.cToMc(taperC),
                 clrMc = ChargingProfiles.cToMc(taperC - 1.5f),
-                targetMc = ChargingProfiles.cToMc((targetC + 2.0f).coerceAtMost(44.5f)),
+                targetMc = ChargingProfiles.cToMc((targetC + 2.0f).coerceAtMost(47.5f)),
                 maxUa = cruiseMidUa,
                 minUa = cruiseLowUa,
                 ks = ks + 30L, ki = ki + 4L, kc = kc + 5L,
             )
         }
 
-        // 5) Warm safety ladder above cruise zone (44 °C -> 45.5 °C -> 47 °C).
+        // 5) Warm safety ladder above the cruise zone, anchored 2.5 °C over the target.
+        val warmStartC = (targetC + 2.5f).coerceIn(44f, 48f)
         val warmSteps = listOf(
-            Triple(44.0f, 3_500_000L, 2_500_000L),
-            Triple(45.5f, 2_200_000L, 1_500_000L),
-            Triple(47.0f, 1_000_000L, 800_000L),
+            Triple(warmStartC, 3_500_000L, 2_500_000L),
+            Triple(warmStartC + 1.5f, 2_200_000L, 1_500_000L),
+            Triple(warmStartC + 3.0f, 1_000_000L, 800_000L),
         )
         var prevTrig = tiers.last().trigMc
         var prevMax = tiers.last().minUa
@@ -301,7 +311,7 @@ object ChargingSuggestionEngine {
     fun inferConfig(profile: CustomChargingProfile): ChargingConfig {
         val peakW = profile.peakWatt.coerceIn(ChargingProfiles.MIN_WATT, ChargingProfiles.MAX_WATT)
         val pidTier = profile.tiers.firstOrNull { !it.isPureCap }
-        val targetC = pidTier?.let { ChargingProfiles.mcToC(it.targetMc) }?.coerceIn(33f, 45f)
+        val targetC = pidTier?.let { ChargingProfiles.mcToC(it.targetMc) }?.coerceIn(33f, 47f)
             ?: 39.5f
         val aggr = when {
             peakW <= 20f || targetC <= 36f -> 80
