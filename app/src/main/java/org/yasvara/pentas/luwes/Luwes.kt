@@ -58,7 +58,12 @@ class Luwes @Inject constructor(@ApplicationContext private val context: Context
     fun setHideHud(pkg: String, hide: Boolean): Boolean {
         if (!hide) heldHideHud.edit().remove(pkg).apply()
         val now = lapis(pkg)
-        return now.hideHud == hide || setLapis(pkg, now.copy(hideHud = hide))
+        val next = if (hide) {
+            now.copy(mode = LapisSettings.Mode.AUTO, hideHud = true, wholeScreen = false)
+        } else {
+            now.copy(hideHud = false)
+        }
+        return now == next || setLapis(pkg, next)
     }
 
     /**
@@ -79,7 +84,12 @@ class Luwes @Inject constructor(@ApplicationContext private val context: Context
 
     fun setWholeScreen(pkg: String, whole: Boolean): Boolean {
         val now = lapis(pkg)
-        return now.wholeScreen == whole || setLapis(pkg, now.copy(wholeScreen = whole))
+        val next = if (!whole) {
+            now.copy(mode = LapisSettings.Mode.AUTO, wholeScreen = false)
+        } else {
+            now.copy(wholeScreen = true, hideHud = false)
+        }
+        return now == next || setLapis(pkg, next)
     }
 
     fun setTextTap(pkg: String, on: Boolean): Boolean {

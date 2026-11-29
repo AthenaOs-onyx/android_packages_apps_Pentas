@@ -152,19 +152,32 @@ fun KelirEditor(pkg: String, comfortable: Boolean = false, onCompare: (() -> Uni
                     (current.slots.any { it.nodes.isNotEmpty() } && kelir.needsRestart(pkg))
             }
             status = s
-            restart = waits
             if (kelir.video(pkg)) {
                 depth = SceneDepth.VIDEO
+                restart = waits
             } else withContext(Dispatchers.IO) {
-                val pages = luwes.lapisStatus(pkg)
+                val pages = luwes.lapisStatus(pkg).filterNotNull()
                 val lapis = luwes.lapis(pkg)
-                val best = pages.filterNotNull().maxByOrNull { it.state.ordinal }
-                depth = if (pages.isEmpty()) null else SceneDepth.of(lapis.on, best)
+                val best = pages.maxByOrNull { it.state.ordinal }
+                val gles = s != null && s.state != KelirStatus.State.OFF && !s.vulkan
+                depth = when {
+                    gles -> SceneDepth.NONE
+                    pages.isEmpty() -> if (!lapis.on) SceneDepth.OFF else null
+                    else -> SceneDepth.of(lapis.on, best)
+                }
                 val now = SystemClock.uptimeMillis()
-                if (best?.state == LapisStatus.State.ENGAGED && best.has(LapisStatus.SCENE)) sceneAt = now
-                scene = sceneAt != 0L && now - sceneAt < SCENE_GRACE_MS
+                if (best?.state == LapisStatus.State.ENGAGED &&
+                    (best.has(LapisStatus.SCENE) || best.has(LapisStatus.DEPTH))
+                ) {
+                    sceneAt = now
+                }
+                scene = (sceneAt != 0L && now - sceneAt < SCENE_GRACE_MS) ||
+                    best?.state == LapisStatus.State.LEARNING
                 hideHud = lapis.hideHud
-                wholeScreen = lapis.wholeScreen
+                wholeScreen = lapis.wholeScreen || !lapis.on
+                val lapisWaits = lapis.on && !wholeScreen && s?.vulkan == true &&
+                    s.state == KelirStatus.State.RUNNING && best == null
+                restart = waits || lapisWaits
             }
             val running = current.running
             if (s != null && running != null && s.state == KelirStatus.State.RUNNING &&
@@ -218,27 +231,42 @@ fun KelirEditor(pkg: String, comfortable: Boolean = false, onCompare: (() -> Uni
                 if (comparable) PillButton("Compare", "Before | after", Modifier.weight(1f)) { onCompare?.invoke() }
             }
             if (depth != SceneDepth.VIDEO) {
+                val gles = status != null && status?.state != KelirStatus.State.OFF && status?.vulkan == false
                 Block(padding = 10.dp) {
                     SettingRow("Grade")
                     Segmented(
                         listOf("Game 3D" to false, "Whole screen" to true),
                         selected = wholeScreen,
-                        onSelect = { whole -> if (luwes.setWholeScreen(pkg, whole)) wholeScreen = whole },
+                        onSelect = { whole ->
+                            if (luwes.setWholeScreen(pkg, whole)) {
+                                wholeScreen = whole
+                                if (whole) hideHud = false
+                            }
+                        },
                     )
                     Text(
-                        if (wholeScreen) "The finished frame, HUD and menus included, the same on every screen."
-                        else "Under the HUD where Lapis has the game's 3D; the whole screen where it has not.",
+                        when {
+                            wholeScreen -> "The finished frame, HUD and menus included, with Lapis off for zero overhead."
+                            gles -> "Needs Vulkan to grade under the HUD; grades the whole screen on OpenGL ES."
+                            else -> "Under the HUD where Lapis has the game's 3D; the whole screen where it has not."
+                        },
                         style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val canHide = scene || hideHud
+                val canHide = (!gles && (scene || wholeScreen)) || hideHud
                 Block(padding = 10.dp, modifier = Modifier.alpha(if (canHide) 1f else 0.38f)) {
                     SwitchRow("Hide HUD", hideHud, { on ->
-                        if (luwes.setHideHud(pkg, on)) hideHud = on
+                        if (luwes.setHideHud(pkg, on)) {
+                            hideHud = on
+                            if (on) wholeScreen = false
+                        }
                     }, enabled = canHide)
                     Text(
-                        if (canHide) "The game's 3D alone, for clean footage. Back on when the game closes."
-                        else "Needs the game's 3D from Lapis, which this screen does not show.",
+                        when {
+                            canHide -> "The game's 3D alone, for clean footage. Back on when the game closes."
+                            gles -> "Needs Vulkan from Lapis; this game is drawing with OpenGL ES."
+                            else -> "Needs the game's 3D from Lapis, which this screen does not show."
+                        },
                         style = label(11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
