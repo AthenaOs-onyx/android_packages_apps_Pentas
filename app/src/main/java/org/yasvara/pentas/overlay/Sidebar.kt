@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
 import android.view.Gravity
@@ -19,35 +20,37 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,9 +67,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.yasvara.pentas.overlay.capture.GameScreenshotUtil
+import org.yasvara.pentas.overlay.capture.ScreenshotUtil
+import org.yasvara.pentas.overlay.handle.HandleQuickAction
+import org.yasvara.pentas.overlay.handle.HandleTelemetry
+import org.yasvara.pentas.overlay.handle.HandleVisual
+import org.yasvara.pentas.overlay.handle.rememberHandleConfig
+import org.yasvara.pentas.overlay.theme.OverlayAnchor
 import org.yasvara.pentas.overlay.ui.Panel
 import org.yasvara.pentas.overlay.ui.Rail
 import org.yasvara.pentas.session.SidebarMode
+import org.yasvara.pentas.thermal.ThermalNodes
+import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.tuning.KelirCompare
 import org.yasvara.rekam.controls.HideFromCapture
@@ -76,9 +87,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * The in-game sidebar's two windows: the edge handle, always there during a session, and
- * the panel window, added only while open. The panel and the rail sit on the handle's side,
- * the rail against the screen edge.
+ * The in-game sidebar's two windows: the edge handle (20 customizable styles), always there
+ * during a session, and the themed panel window (side-edge or bottom-cockpit), added while open.
  */
 @Singleton
 class Sidebar @Inject constructor(
@@ -106,6 +116,7 @@ class Sidebar @Inject constructor(
     private val handlePressed = mutableStateOf(false)
     private val handleFloating = mutableStateOf(false)
     private val closing = mutableStateOf(false)
+    private var ignoreOutsideUntilMs = 0L
     private var mode = SidebarMode.MODE_NONE
     private var pkg: String? = null
 
@@ -122,7 +133,7 @@ class Sidebar @Inject constructor(
         onLeft.value = settings.x < 0
         handleParams.y = settings.y.coerceIn(0, maxHandleY())
         dock()
-        if (handle == null) handle = overlayView(context) { Handle() }.also {
+        if (handle == null) handle = overlayView(context, settings) { Handle() }.also {
             it.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                 v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
             }
@@ -167,7 +178,7 @@ class Sidebar @Inject constructor(
 
     private fun screenWidth() = wm.maximumWindowMetrics.bounds.width()
     private fun screenHeight() = wm.maximumWindowMetrics.bounds.height()
-    private fun handleWidthPx() = handle?.width?.takeIf { it > 0 } ?: (32 * context.resources.displayMetrics.density).roundToInt()
+    private fun handleWidthPx() = handle?.width?.takeIf { it > 0 } ?: (48 * context.resources.displayMetrics.density).roundToInt()
     private fun handleHeightPx() = handle?.height?.takeIf { it > 0 } ?: (84 * context.resources.displayMetrics.density).roundToInt()
     private fun maxHandleX() = (screenWidth() - handleWidthPx()).coerceAtLeast(0)
     private fun maxHandleY() = (screenHeight() - handleHeightPx()).coerceAtLeast(0)
@@ -177,7 +188,6 @@ class Sidebar @Inject constructor(
         handleParams.x = 0
     }
 
-    /** Detaches from edge gravity into absolute TOP|START coordinates so the handle floats freely. */
     private fun beginFloating() {
         snapAnimator?.cancel(); snapAnimator = null
         if (handleParams.gravity != (Gravity.TOP or Gravity.START)) {
@@ -187,7 +197,6 @@ class Sidebar @Inject constructor(
         handleFloating.value = true
     }
 
-    /** Smoothly springs the floating handle to whichever screen edge is closer, then docks. */
     private fun snapToNearestEdge(onDocked: () -> Unit) {
         val maxX = maxHandleX()
         val startX = handleParams.x.coerceIn(0, maxX)
@@ -233,7 +242,29 @@ class Sidebar @Inject constructor(
     private fun scheduleIdle() {
         idle.value = false
         main.removeCallbacks(goIdle)
-        main.postDelayed(goIdle, IDLE_MS)
+        val delayMs = settings.handleAutoHideSec * 1000L
+        if (delayMs > 0L) main.postDelayed(goIdle, delayMs)
+    }
+
+    private fun runQuickAction(action: HandleQuickAction) {
+        when (action) {
+            HandleQuickAction.NONE -> Unit
+            HandleQuickAction.SCREENSHOT -> ScreenshotUtil.takeScreenshot(context)
+            HandleQuickAction.TOGGLE_BYPASS -> {
+                val cr = context.contentResolver
+                val cur = Settings.System.getIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, 0, UserHandle.USER_CURRENT)
+                val next = if (cur != ThermalNodes.BYPASS_MODE_OFF) ThermalNodes.BYPASS_MODE_OFF else ThermalNodes.BYPASS_MODE_FORCE
+                Settings.System.putIntForUser(cr, ThermalProfiles.KEY_BYPASS_CHARGING, next, UserHandle.USER_CURRENT)
+            }
+            HandleQuickAction.NEXT_THERMAL -> {
+                val game = pkg ?: return
+                val cycle = listOf(ThermalProfiles.PROFILE_AUTO, ThermalProfiles.PROFILE_BATTERY_SAVER, 3, ThermalProfiles.PROFILE_PERFORMANCE)
+                val cur = overlay.perApp.thermalProfile(game)
+                val next = cycle[(cycle.indexOf(cur) + 1).mod(cycle.size)]
+                overlay.perApp.setThermalProfile(game, next)
+                state.profile.intValue = next
+            }
+        }
     }
 
     /** `pentas_gesture_lock = "<package>:2"` locks the home swipe for that game only. */
@@ -250,54 +281,34 @@ class Sidebar @Inject constructor(
         overlay.widgets.setVisible(visible)
     }
 
-    // ── handle ──────────────────────────────────────────────────────────
+    // ── handle (20 customizable styles) ─────────────────────────────────
 
     @Composable
     private fun Handle() {
-        val cs = MaterialTheme.colorScheme
         val haptic = LocalHapticFeedback.current
         val density = LocalDensity.current
         val left by onLeft
         val isIdle by idle
         val pressed by handlePressed
         val floating by handleFloating
-
-        val alpha by animateFloatAsState(
-            when {
-                floating || pressed -> 1f
-                isIdle -> 0.42f
-                else -> 0.88f
-            },
-            label = "handleAlpha",
+        val config = rememberHandleConfig(settings)
+        val snap by overlay.bus.snapshot.collectAsState()
+        val fpsList by overlay.fps.realFpsHistory.collectAsState()
+        val telemetry = HandleTelemetry(
+            fps = (fpsList.lastOrNull() ?: 60f).roundToInt(),
+            tempC = snap.cpuTempC,
+            batteryPct = snap.batteryCapacity,
         )
-        val pillWidth by animateDpAsState(
-            when {
-                floating -> 18.dp
-                pressed -> 7.dp
-                else -> 5.dp
-            },
-            Kit.fast(),
-            label = "handleW",
-        )
-        val pillHeight by animateDpAsState(
-            when {
-                floating -> 56.dp
-                pressed -> 54.dp
-                else -> 48.dp
-            },
-            Kit.fast(),
-            label = "handleH",
-        )
-        val pillScale by animateFloatAsState(if (floating) 1.06f else 1f, Kit.fast(), label = "handleScale")
 
         val tapSlopPx = with(density) { 10.dp.toPx() }
         val openSwipePx = with(density) { 22.dp.toPx() }
-        val floatTriggerPx = with(density) { 14.dp.toPx() }
+        val floatTriggerPx = with(density) { 16.dp.toPx() }
+        val quickSwipePx = with(density) { 28.dp.toPx() }
 
         Box(
             Modifier
-                .size(32.dp, 84.dp)
-                .pointerInput(Unit) {
+                .size(48.dp, 84.dp)
+                .pointerInput(config.swipeUpAction, config.swipeDownAction, config.hapticsEnabled) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downTime = down.uptimeMillis
@@ -305,7 +316,7 @@ class Sidebar @Inject constructor(
                         var totalX = 0f
                         var totalY = 0f
                         var isFloating = false
-                        var opened = false
+                        var handled = false
                         handlePressed.value = true
                         scheduleIdle()
 
@@ -316,11 +327,11 @@ class Sidebar @Inject constructor(
                                 handlePressed.value = false
                                 when {
                                     isFloating -> snapToNearestEdge {
-                                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                         scheduleIdle()
                                     }
-                                    !opened && abs(totalX) < tapSlopPx && abs(totalY) < tapSlopPx -> {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    !handled && abs(totalX) < tapSlopPx && abs(totalY) < tapSlopPx -> {
+                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         showPanel()
                                     }
                                     else -> scheduleIdle()
@@ -335,20 +346,31 @@ class Sidebar @Inject constructor(
                                 val inward = if (startLeft) totalX else -totalX
                                 val heldMs = change.uptimeMillis - downTime
 
-                                if (!isFloating && !opened) {
+                                if (!isFloating && !handled) {
                                     // Quick deliberate inward swipe opens the panel effortlessly.
                                     if (inward >= openSwipePx && abs(totalY) < openSwipePx && heldMs < 240L) {
-                                        opened = true
+                                        handled = true
                                         handlePressed.value = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         showPanel()
                                         continue
                                     }
-                                    // Vertical drag or hold-and-move detaches into smooth floating reposition mode.
+                                    // Quick vertical flick triggers optional swipe-up / swipe-down action.
+                                    if (heldMs < 200L && abs(totalY) >= quickSwipePx && abs(totalX) < tapSlopPx) {
+                                        val act = if (totalY < 0f) config.swipeUpAction else config.swipeDownAction
+                                        if (act != HandleQuickAction.NONE) {
+                                            handled = true
+                                            handlePressed.value = false
+                                            if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            runQuickAction(act)
+                                            continue
+                                        }
+                                    }
+                                    // Hold-and-drag detaches into smooth floating reposition mode.
                                     if (abs(totalY) >= floatTriggerPx || (heldMs >= 220L && abs(totalX) + abs(totalY) >= tapSlopPx)) {
                                         isFloating = true
                                         beginFloating()
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
                                 }
 
@@ -367,38 +389,19 @@ class Sidebar @Inject constructor(
                 else -> Alignment.CenterEnd
             },
         ) {
-            Box(
-                Modifier
-                    .padding(horizontal = if (floating) 0.dp else 5.dp)
-                    .size(pillWidth, pillHeight)
-                    .graphicsLayer {
-                        this.alpha = alpha
-                        scaleX = pillScale
-                        scaleY = pillScale
-                        shadowElevation = if (floating) 10.dp.toPx() else 2.dp.toPx()
-                        shape = CircleShape
-                    }
-                    .clip(CircleShape)
-                    .background(if (floating) cs.primaryContainer else cs.primary)
-                    .border(
-                        width = if (floating) 1.5.dp else 0.75.dp,
-                        color = if (floating) cs.primary else cs.onPrimary.copy(alpha = 0.25f),
-                        shape = CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (floating) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        repeat(3) {
-                            Box(Modifier.size(4.dp).clip(CircleShape).background(cs.onPrimaryContainer))
-                        }
-                    }
-                }
-            }
+            HandleVisual(
+                style = config.style,
+                onLeft = left,
+                isIdle = isIdle,
+                pressed = pressed,
+                floating = floating,
+                config = config,
+                telemetry = telemetry,
+            )
         }
     }
 
-    // ── panel ───────────────────────────────────────────────────────────
+    // ── panel (multi-theme with SIDE_EDGE & BOTTOM_CENTER anchor) ───────
 
     private fun showPanel() {
         if (panel != null) return
@@ -409,12 +412,13 @@ class Sidebar @Inject constructor(
         overlay.media.start()
         overlay.record.connect()
         state.home()
-        val v = overlayView(context) {
+        val v = overlayView(context, settings) {
             CompositionLocalProvider(LocalOverlay provides overlay) { PanelWindow() }
         }
+        ignoreOutsideUntilMs = SystemClock.uptimeMillis() + 350L
         v.setOnTouchListener { _, e ->
-            // Compare and widget drag-edit leave the rest of the screen interactive.
             if (e.action == MotionEvent.ACTION_OUTSIDE &&
+                SystemClock.uptimeMillis() >= ignoreOutsideUntilMs &&
                 !state.comparing.value &&
                 !overlay.widgets.editing.value
             ) close()
@@ -423,9 +427,19 @@ class Sidebar @Inject constructor(
         panelParams.width = WindowManager.LayoutParams.MATCH_PARENT
         panelParams.height = WindowManager.LayoutParams.MATCH_PARENT
         panelParams.gravity = Gravity.CENTER
+        panelParams.x = 0
+        panelParams.y = 0
+        val blur = if (settings.enableWindowBlur) 32 else 0
         panelParams.flags = panelParams.flags or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        if (blur > 0) {
+            panelParams.flags = panelParams.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            panelParams.blurBehindRadius = blur
+        } else {
+            panelParams.flags = panelParams.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            panelParams.blurBehindRadius = 0
+        }
         runCatching {
             Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
             wm.addView(v, panelParams)
@@ -469,30 +483,36 @@ class Sidebar @Inject constructor(
         overlay.record.disconnect()
     }
 
-    private fun updatePanelLayout(focusable: Boolean, editWidgets: Boolean, left: Boolean) {
+    private fun updatePanelLayout(focusable: Boolean, editWidgets: Boolean, bottomCockpit: Boolean, left: Boolean) {
         val v = panel ?: return
         val nf = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         val wo = WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        val density = context.resources.displayMetrics.density
         panelParams.flags = if (focusable) panelParams.flags and nf.inv() else panelParams.flags or nf
-        if (editWidgets) {
-            // Shrink panel to its own bounds so the entire rest of the screen stays open for
-            // grabbing and dragging HUD widgets without intercepting touches or closing the panel!
-            panelParams.width = WindowManager.LayoutParams.WRAP_CONTENT
-            panelParams.height = WindowManager.LayoutParams.WRAP_CONTENT
-            panelParams.gravity = Gravity.CENTER_VERTICAL or if (left) Gravity.START else Gravity.END
-            panelParams.flags = panelParams.flags and wo.inv()
-        } else {
-            panelParams.width = WindowManager.LayoutParams.MATCH_PARENT
-            panelParams.height = WindowManager.LayoutParams.MATCH_PARENT
-            panelParams.gravity = Gravity.CENTER
-            panelParams.flags = panelParams.flags or wo
+        when {
+            editWidgets -> {
+                panelParams.width = WindowManager.LayoutParams.WRAP_CONTENT
+                panelParams.height = WindowManager.LayoutParams.WRAP_CONTENT
+                panelParams.gravity = Gravity.CENTER_VERTICAL or if (left) Gravity.START else Gravity.END
+                panelParams.x = 0
+                panelParams.y = 0
+                panelParams.flags = panelParams.flags and wo.inv()
+            }
+
+            else -> {
+                panelParams.width = WindowManager.LayoutParams.MATCH_PARENT
+                panelParams.height = WindowManager.LayoutParams.MATCH_PARENT
+                panelParams.gravity = Gravity.CENTER
+                panelParams.x = 0
+                panelParams.y = 0
+                panelParams.flags = panelParams.flags or wo
+            }
         }
         runCatching { wm.updateViewLayout(v, panelParams) }
     }
 
     @Composable
     private fun PanelWindow() {
-        // Opening the sidebar during a full-screen recording must not show up in the file.
         HideFromCapture()
         val left by onLeft
         val shut by closing
@@ -502,55 +522,133 @@ class Sidebar @Inject constructor(
         val page by state.page
         val metric by state.metric
         val np by overlay.media.now
+        val activeThemeId by settings.themeIdState
+        val activeTheme = remember(activeThemeId) { overlay.themes.find(activeThemeId) }
+        val isBottomCockpit = activeTheme.anchor == OverlayAnchor.BOTTOM_CENTER && page == Page.HOME
+
+        LaunchedEffect(activeThemeId) {
+            ignoreOutsideUntilMs = SystemClock.uptimeMillis() + 350L
+            closing.value = false
+        }
         val compactForEdit = editing && !comparing
-        LaunchedEffect(keyboard, compactForEdit, left) {
-            updatePanelLayout(keyboard, compactForEdit, left)
+        LaunchedEffect(keyboard, compactForEdit, isBottomCockpit, left) {
+            updatePanelLayout(keyboard, compactForEdit, isBottomCockpit, left)
         }
         val slide = remember { Animatable(1f) }
         LaunchedEffect(shut) {
             if (shut) {
                 slide.animateTo(1f, spring(dampingRatio = 1f, stiffness = 1600f))
                 main.post { removePanel() }
-            } else slide.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 380f))
+            } else {
+                slide.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 380f))
+            }
         }
         val game = pkg
         if (comparing && game != null) {
             KelirCompare(game, onBack = { state.comparing.value = false }, onDone = { close() })
             return
         }
-        val maxScreenH = (LocalConfiguration.current.screenHeightDp - 16).coerceAtLeast(260)
-        // Compact Home height when there is no active song card so there is no dead void.
-        val compactHome = page == Page.HOME && metric == null && mode == SidebarMode.MODE_GAME && np == null
-        val targetHeight = maxScreenH.coerceAtMost(if (compactHome) COMPACT_HOME_DP else FULL_PANEL_DP).dp
-        val height by animateDpAsState(targetHeight, Kit.default(), label = "panelH")
-        val rowModifier = Modifier
-            .padding(horizontal = 8.dp)
-            .height(height)
-            .graphicsLayer {
-                translationX = slide.value * 120.dp.toPx() * if (left) -1 else 1
-                alpha = 1f - slide.value
-            }
-            .pointerInput(Unit) { detectTapGestures { } }
 
-        if (compactForEdit) {
-            Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (left) { Rail(::close); Panel(mode) } else { Panel(mode); Rail(::close) }
+        val cfg = LocalConfiguration.current
+        val isLand = cfg.screenWidthDp > cfg.screenHeightDp
+        val maxScreenH = (cfg.screenHeightDp - 16).coerceAtLeast(260)
+        val compactHome = activeTheme.id == "yasvara" && page == Page.HOME && metric == null && mode == SidebarMode.MODE_GAME && np == null
+        val oemPreferredH = if (page == Page.HOME) activeTheme.preferredHeightDp(isLand) else null
+        val desiredHeightDp = oemPreferredH ?: if (compactHome) COMPACT_HOME_DP else FULL_PANEL_DP
+        val targetHeight = maxScreenH.coerceAtMost(desiredHeightDp).dp
+        val height by animateDpAsState(targetHeight, Kit.default(), label = "panelH")
+
+        val containerMod = if (isBottomCockpit) {
+            if (isLand) {
+                Modifier
+                    .graphicsLayer {
+                        translationY = slide.value * 64.dp.toPx()
+                        alpha = 1f - slide.value
+                    }
+                    .pointerInput(Unit) { detectTapGestures { } }
+            } else {
+                Modifier
+                    .graphicsLayer {
+                        translationX = slide.value * 120.dp.toPx() * if (left) -1 else 1
+                        alpha = 1f - slide.value
+                    }
+                    .pointerInput(Unit) { detectTapGestures { } }
             }
         } else {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } }) {
-                Row(
-                    rowModifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+            Modifier
+                .padding(horizontal = 8.dp)
+                .height(height)
+                .graphicsLayer {
+                    translationX = slide.value * 120.dp.toPx() * if (left) -1 else 1
+                    alpha = 1f - slide.value
+                }
+                .pointerInput(Unit) { detectTapGestures { } }
+        }
+
+        @Composable
+        fun ThemeContent() {
+            if (page == Page.HOME) {
+                activeTheme.Render(mode = mode, onLeft = left, close = ::close)
+            } else {
+                // Shared Pentas sub-pages (Tuner, Widgets, Battery, Wi-Fi, BT, Record, Edit, Apps)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (left) { Rail(::close); Panel(mode) } else { Panel(mode); Rail(::close) }
                 }
+            }
+        }
+
+        if (compactForEdit) {
+            Box(containerMod) { ThemeContent() }
+        } else {
+            val scrimMod = if (isBottomCockpit) {
+                val scrimAlpha = (1f - slide.value).coerceIn(0f, 1f)
+                Modifier.drawBehind {
+                    val dark = androidx.compose.ui.graphics.Color(0xB3000000).copy(alpha = 0.70f * scrimAlpha)
+                    val clear = androidx.compose.ui.graphics.Color.Transparent
+                    val brush = when {
+                        isLand -> androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to clear,
+                            0.42f to clear,
+                            0.78f to dark,
+                            1f to dark,
+                        )
+                        left -> androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            0f to dark,
+                            0.36f to dark,
+                            0.78f to clear,
+                            1f to clear,
+                        )
+                        else -> androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            0f to clear,
+                            0.22f to clear,
+                            0.64f to dark,
+                            1f to dark,
+                        )
+                    }
+                    drawRect(brush)
+                }
+            } else {
+                Modifier
+            }
+            Box(
+                Modifier.fillMaxSize().then(scrimMod).pointerInput(Unit) {
+                    detectTapGestures {
+                        if (SystemClock.uptimeMillis() >= ignoreOutsideUntilMs) close()
+                    }
+                },
+            ) {
+                val align = when {
+                    isBottomCockpit && isLand -> Alignment.BottomCenter
+                    left -> Alignment.CenterStart
+                    else -> Alignment.CenterEnd
+                }
+                Box(Modifier.align(align).then(containerMod)) { ThemeContent() }
             }
         }
     }
 
     companion object {
         const val KEY_GESTURE_LOCK = "pentas_gesture_lock"
-        private const val IDLE_MS = 3000L
         private const val CLOSE_TIMEOUT_MS = 500L
         private const val SNAP_MS = 240L
         private const val FULL_PANEL_DP = 388

@@ -28,6 +28,8 @@ class OverlayState @Inject constructor() {
     /** Kelir's fullscreen compare is up: the panel steps aside for the game. */
     val comparing = mutableStateOf(false)
     val profileList = mutableStateOf(false)
+    /** In-sidebar quick theme switcher popover visibility. */
+    val themePickerOpen = mutableStateOf(false)
     /** The game's thermal profile index, loaded when the panel opens. */
     val profile = mutableIntStateOf(0)
 
@@ -48,7 +50,11 @@ class OverlayState @Inject constructor() {
     var onGestureLock: (Boolean) -> Unit = {}
     var onStatsRecord: (Boolean) -> Unit = {}
 
-    fun open(p: Page) { profileList.value = false; page.value = p }
+    fun open(p: Page) {
+        profileList.value = false
+        themePickerOpen.value = false
+        page.value = p
+    }
     fun tuner(tab: TunerTab) { tunerTab.value = tab; open(Page.TUNER) }
     fun home() = open(Page.HOME)
     /** Opens [m]'s card, or folds it back when it is the open one. */
@@ -58,6 +64,7 @@ class OverlayState @Inject constructor() {
         page.value = Page.HOME
         metric.value = null
         profileList.value = false
+        themePickerOpen.value = false
         keyboard.value = false
         comparing.value = false
     }

@@ -38,7 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -48,6 +50,7 @@ import org.yasvara.pentas.data.model.AppRef
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Page
 import org.yasvara.pentas.overlay.dock.openInWindow
+import org.yasvara.pentas.overlay.dock.screenBoundsOf
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.floatingReorderItem
@@ -154,12 +157,15 @@ private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
     ) {
         apps.forEach { app ->
             key(app.packageName) {
+                val view = LocalView.current
                 val bmp = remember(app.packageName) { app.icon?.toBitmap(96, 96)?.asImageBitmap() }
+                var iconBounds by remember(app.packageName) { mutableStateOf<android.graphics.Rect?>(null) }
                 val floating = reorder.draggingId == app.packageName && reorder.lifted
                 val pullingOut = floating && abs(reorder.dragX) >= unpinThresholdPx
                 Box(
                     Modifier
                         .size(40.dp)
+                        .onGloballyPositioned { iconBounds = screenBoundsOf(view, it) }
                         .floatingReorderItem(
                             state = reorder,
                             id = app.packageName,
@@ -183,7 +189,7 @@ private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
                                 else -> Modifier
                             }
                         )
-                        .clickable { openInWindow(app.packageName); close() },
+                        .clickable { openInWindow(app.packageName, iconBounds); close() },
                     contentAlignment = Alignment.Center,
                 ) {
                     bmp?.let { Image(it, app.label, Modifier.size(40.dp)) }

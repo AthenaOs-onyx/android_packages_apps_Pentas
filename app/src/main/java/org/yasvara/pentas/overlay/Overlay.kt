@@ -13,6 +13,7 @@ import org.yasvara.pentas.overlay.brightness.Brightness
 import org.yasvara.pentas.overlay.capture.RecordController
 import org.yasvara.pentas.overlay.dock.Shortcuts
 import org.yasvara.pentas.overlay.monitor.WidgetOverlay
+import org.yasvara.pentas.overlay.theme.GamebarThemeRegistry
 import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.session.ActiveSessionStore
 import org.yasvara.pentas.telemetry.FpsInteractor
@@ -29,6 +30,7 @@ class Overlay @Inject constructor(
     val state: OverlayState,
     val session: ActiveSessionStore,
     val settings: AppSettings,
+    val themes: GamebarThemeRegistry,
     val tiles: TileRegistry,
     val bus: TelemetryBus,
     val fps: FpsInteractor,

@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -229,8 +231,16 @@ private fun Library() {
         query = ""
     }
 
+    val orientationPref by deps.settings().libraryOrientationState
+    val portraitStyle by deps.settings().libraryPortraitStyleState
+    val showHeroPref by deps.settings().libraryShowHeroState
+
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val isLandscape = maxWidth > maxHeight
+        val isLandscape = when (orientationPref) {
+            "landscape" -> true
+            "portrait" -> false
+            else -> maxWidth > maxHeight
+        }
         if (isLandscape) {
             LandscapeLibrary(
                 games = filtered,
@@ -248,11 +258,18 @@ private fun Library() {
             PortraitLibrary(
                 games = filtered,
                 deps = deps,
-                compact = compact,
+                compact = compact || portraitStyle == "compact_list",
+                columns = when (portraitStyle) {
+                    "compact_list", "full_banner" -> 1
+                    "arcade_3col" -> 3
+                    else -> if (compact) 1 else 2
+                },
+                showHeroPref = showHeroPref && portraitStyle == "hero_grid",
                 onToggleCompact = {
                     val next = !compact
                     compact = next
                     deps.settings().libraryCompact = next
+                    deps.settings().libraryPortraitStyle = if (next) "compact_list" else "hero_grid"
                 },
                 searching = searching,
                 query = query,
@@ -280,6 +297,8 @@ private fun PortraitLibrary(
     games: List<GameEntry>,
     deps: LibraryDeps,
     compact: Boolean,
+    columns: Int = if (compact) 1 else 2,
+    showHeroPref: Boolean = true,
     onToggleCompact: () -> Unit,
     searching: Boolean,
     query: String,
@@ -289,7 +308,7 @@ private fun PortraitLibrary(
 ) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val showHero = !searching && games.isNotEmpty()
+    val showHero = showHeroPref && !searching && games.isNotEmpty()
     val hero = if (showHero) games.first() else null
     val listGames = if (showHero) games.drop(1) else games
 
@@ -331,7 +350,7 @@ private fun PortraitLibrary(
                 EmptyLibraryState(searching, Modifier.fillMaxSize().padding(bottom = 84.dp))
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(if (compact) 1 else 2),
+                    columns = GridCells.Fixed(columns),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
@@ -557,12 +576,21 @@ private fun LandscapeLibrary(
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val dockState = rememberLazyListState()
+    val landscapeStyle by deps.settings().libraryLandscapeStyleState
+    val showBadges by deps.settings().libraryShowBadgesState
+    val backdropBlur by deps.settings().libraryBackdropBlurState
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { games.size.coerceAtLeast(1) })
-    val activeIndex = if (games.isEmpty()) 0 else pagerState.currentPage.coerceIn(0, games.lastIndex)
+    var dockSelectedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val activeIndex = if (games.isEmpty()) 0 else {
+        if (landscapeStyle == "carousel") pagerState.currentPage.coerceIn(0, games.lastIndex)
+        else dockSelectedIndex.coerceIn(0, games.lastIndex)
+    }
     val selected = games.getOrNull(activeIndex)
 
-    LaunchedEffect(activeIndex, games.size) {
-        if (games.isNotEmpty()) dockState.animateScrollToItem(activeIndex)
+    LaunchedEffect(activeIndex, games.size, landscapeStyle) {
+        if (games.isNotEmpty() && landscapeStyle != "split_grid") {
+            dockState.animateScrollToItem(activeIndex)
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -578,7 +606,7 @@ private fun LandscapeLibrary(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                     )
-                    Image(
+                    if (backdropBlur) Image(
                         bitmap = banner,
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize()
@@ -656,60 +684,189 @@ private fun LandscapeLibrary(
                 }
 
                 if (games.isNotEmpty()) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        key = { idx -> games.getOrNull(idx)?.packageName ?: idx },
-                    ) { page ->
-                        val game = games[page]
-                        Column(
-                            Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(
-                                    game.label,
-                                    style = label(32.sp, 700),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    SpecPill(game.thermalLabel)
-                                    SpecPill(game.resolutionLabel)
-                                    game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.1f FPS", it)) }
-                                    if (game.isLive) SpecPill("Playing", highlight = true)
+                    when (landscapeStyle) {
+                        "console_dock" -> {
+                            // Console Dock: wide horizontal banner cards with active card expansion & Play/Tune bar
+                            LazyRow(
+                                state = dockState,
+                                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                itemsIndexed(games, key = { _, g -> g.packageName }) { index, game ->
+                                    val active = index == activeIndex
+                                    val cardW by animateDpAsState(if (active) 256.dp else 178.dp, Kit.default(), label = "cdW")
+                                    val banner = rememberBanner(game.packageName, deps, reqW = 640)
+                                    Box(
+                                        Modifier
+                                            .width(cardW)
+                                            .fillMaxHeight(if (active) 0.94f else 0.78f)
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(cs.surfaceContainerHigh)
+                                            .then(if (active) Modifier.border(2.dp, cs.primary, RoundedCornerShape(24.dp)) else Modifier)
+                                            .clickable {
+                                                if (active) launchGame(ctx, game.packageName)
+                                                else dockSelectedIndex = index
+                                            },
+                                    ) {
+                                        if (banner != null) {
+                                            Image(banner, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                        } else {
+                                            game.icon?.let {
+                                                Image(it, null, Modifier.align(Alignment.Center).size(56.dp).clip(RoundedCornerShape(16.dp)))
+                                            }
+                                        }
+                                        Box(
+                                            Modifier.fillMaxSize().background(
+                                                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))),
+                                            ),
+                                        )
+                                        Column(
+                                            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(game.label, style = label(if (active) 16.sp else 13.sp, 700), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (showBadges) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    SpecPill(game.thermalLabel)
+                                                    game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.0f FPS", it)) }
+                                                }
+                                            }
+                                            if (active) {
+                                                SplitActionButton(
+                                                    primaryLabel = "Play",
+                                                    primaryIcon = R.drawable.sym_play_arrow,
+                                                    onPrimary = { launchGame(ctx, game.packageName) },
+                                                    secondaryIcon = R.drawable.sym_tune,
+                                                    secondaryDesc = "Tune ${game.label}",
+                                                    onSecondary = { GameActivity.start(ctx, game.packageName) },
+                                                    height = 36.dp,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                                SplitActionButton(
-                                    primaryLabel = "Play",
-                                    primaryIcon = R.drawable.sym_play_arrow,
-                                    onPrimary = { launchGame(ctx, game.packageName) },
-                                    secondaryIcon = R.drawable.sym_tune,
-                                    secondaryDesc = "Tune ${game.label}",
-                                    onSecondary = { GameActivity.start(ctx, game.packageName) },
-                                    height = 44.dp,
-                                )
                             }
                         }
-                    }
 
-                    // Bottom 1:1 app icon console dock synced with HorizontalPager.
-                    LazyRow(
-                        state = dockState,
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        itemsIndexed(games, key = { _, g -> g.packageName }) { index, game ->
-                            val active = index == activeIndex
-                            DockIconTile(
-                                game = game,
-                                active = active,
-                                onClick = {
-                                    if (active) launchGame(ctx, game.packageName)
-                                    else scope.launch { pagerState.animateScrollToPage(index) }
-                                },
-                            )
+                        "split_grid" -> {
+                            // Split Grid: 2-row horizontal scrollable arcade grid
+                            val cols = games.chunked(2)
+                            LazyRow(
+                                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(cols, key = { it.first().packageName }) { pair ->
+                                    Column(
+                                        Modifier.width(204.dp).fillMaxHeight(),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        pair.forEach { game ->
+                                            val banner = rememberBanner(game.packageName, deps, reqW = 480)
+                                            Box(
+                                                Modifier
+                                                    .weight(1f)
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(18.dp))
+                                                    .background(cs.surfaceContainer)
+                                                    .clickable { GameActivity.start(ctx, game.packageName) },
+                                            ) {
+                                                if (banner != null) {
+                                                    Image(banner, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.52f)))
+                                                }
+                                                Row(
+                                                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    game.icon?.let {
+                                                        Image(it, null, Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
+                                                    }
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(game.label, style = label(13.sp, 650), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        if (showBadges) {
+                                                            Text(
+                                                                game.fpsAvg?.let { String.format(Locale.US, "%.0f FPS · %s", it, game.thermalLabel) } ?: game.thermalLabel,
+                                                                style = label(10.sp, 500),
+                                                                color = Color.White.copy(alpha = 0.78f),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                    }
+                                                    RoundButton(R.drawable.sym_play_arrow, "Play ${game.label}", { launchGame(ctx, game.packageName) }, size = 30.dp, active = true)
+                                                    RoundButton(R.drawable.sym_tune, "Tune ${game.label}", { GameActivity.start(ctx, game.packageName) }, size = 30.dp)
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                key = { idx -> games.getOrNull(idx)?.packageName ?: idx },
+                            ) { page ->
+                                val game = games[page]
+                                Column(
+                                    Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text(
+                                            game.label,
+                                            style = label(32.sp, 700),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (showBadges) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                SpecPill(game.thermalLabel)
+                                                SpecPill(game.resolutionLabel)
+                                                game.fpsAvg?.let { SpecPill(String.format(Locale.US, "%.1f FPS", it)) }
+                                                if (game.isLive) SpecPill("Playing", highlight = true)
+                                            }
+                                        }
+                                        SplitActionButton(
+                                            primaryLabel = "Play",
+                                            primaryIcon = R.drawable.sym_play_arrow,
+                                            onPrimary = { launchGame(ctx, game.packageName) },
+                                            secondaryIcon = R.drawable.sym_tune,
+                                            secondaryDesc = "Tune ${game.label}",
+                                            onSecondary = { GameActivity.start(ctx, game.packageName) },
+                                            height = 44.dp,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Bottom 1:1 app icon console dock synced with HorizontalPager.
+                            LazyRow(
+                                state = dockState,
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                itemsIndexed(games, key = { _, g -> g.packageName }) { index, game ->
+                                    val active = index == activeIndex
+                                    DockIconTile(
+                                        game = game,
+                                        active = active,
+                                        onClick = {
+                                            if (active) launchGame(ctx, game.packageName)
+                                            else scope.launch { pagerState.animateScrollToPage(index) }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {

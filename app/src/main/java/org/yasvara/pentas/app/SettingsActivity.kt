@@ -83,28 +83,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.yasvara.pentas.charging.ChargingProfileListActivity
 import org.yasvara.pentas.charging.ChargingProfiles
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.AppKind
 import org.yasvara.pentas.data.AppLists
-import org.yasvara.pentas.data.AppSettings
 import org.yasvara.pentas.data.fpsstats.FpsStatsRepository
 import org.yasvara.pentas.settings.fpsstats.FpsStatsActivity
 import org.yasvara.pentas.thermal.ThermalNodes
 import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.thermal.custom.CustomProfileListActivity
+import org.yasvara.pentas.ui.settings.PentasCustomizationStudio
 import org.yasvara.pentas.ui.theme.PentasTheme
 import org.yasvara.pentas.utils.rememberAppIconCache
 import kotlin.math.roundToInt
 
 /** Pentas settings: sidebar placement, library and performance overview, session behaviour. */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface SettingsDeps {
+    fun settings(): AppSettings
+}
+
 class SettingsActivity : ComponentActivity() {
     private val resumeTick = androidx.compose.runtime.mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val appSettings = EntryPointAccessors.fromApplication(applicationContext, SettingsDeps::class.java).settings()
         setContent {
-            PentasTheme {
-                PentasSettingsScreen(revision = resumeTick.intValue, onBack = { finish() })
+            PentasTheme(settings = appSettings) {
+                PentasSettingsScreen(appSettings = appSettings, revision = resumeTick.intValue, onBack = { finish() })
             }
         }
     }
@@ -165,9 +177,8 @@ private fun loadOverview(context: Context): Overview {
 // ── Screen ──────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun PentasSettingsScreen(revision: Int, onBack: () -> Unit) {
+private fun PentasSettingsScreen(appSettings: AppSettings, revision: Int, onBack: () -> Unit) {
     val context = LocalContext.current
-    val appSettings = remember { AppSettings(context.applicationContext) }
     val obs = appSettings.observable
     val overview by produceState<Overview?>(null, revision) {
         value = withContext(Dispatchers.IO) { loadOverview(context.applicationContext) }
@@ -189,6 +200,9 @@ private fun PentasSettingsScreen(revision: Int, onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Hero(appSettings)
         }
+
+        item { SectionLabel("Customization Studio") }
+        item { PentasCustomizationStudio(appSettings) }
 
         item { SectionLabel("Library") }
         item { LibraryCard(overview?.library) { context.startActivity(Intent(context, LibraryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)) } }

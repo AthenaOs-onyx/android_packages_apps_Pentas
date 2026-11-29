@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +52,7 @@ import org.yasvara.pentas.R
 import org.yasvara.pentas.data.model.AppRef
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.dock.openInWindow
+import org.yasvara.pentas.overlay.dock.screenBoundsOf
 import org.yasvara.pentas.overlay.tiles.TileAction
 import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.overlay.tiles.tilePainter
@@ -75,6 +78,14 @@ fun EditPage() {
     val pool = reg.pool
     fun commit() { reg.setToggles(toggles); reg.setTools(tools) }
     SubPage("Edit", trailing = {
+        if (o.settings.quickThemeSwitcherState.value) {
+            RoundButton(
+                R.drawable.sym_palette,
+                "Theme",
+                { o.state.themePickerOpen.value = !o.state.themePickerOpen.value },
+                active = o.state.themePickerOpen.value,
+            )
+        }
         RoundButton(R.drawable.sym_restart_alt, "Reset", {
             reg.reset(); toggles = reg.toggles.map { it.id }; tools = reg.tools.map { it.id }
         })
@@ -221,15 +232,18 @@ fun AppsPage() {
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(shown, key = { it.packageName }) { app ->
+                val view = LocalView.current
                 val bmp = remember(app.packageName) { app.icon?.toBitmap(72, 72)?.asImageBitmap() }
+                var iconBounds by remember(app.packageName) { mutableStateOf<android.graphics.Rect?>(null) }
                 Row(
                     Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).clickable {
-                        if (pin) o.shortcuts.pin(o.session.mode, app.packageName) else openInWindow(app.packageName)
+                        if (pin) o.shortcuts.pin(o.session.mode, app.packageName) else openInWindow(app.packageName, iconBounds)
                         o.state.home()
                     }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    bmp?.let { Image(it, null, Modifier.size(28.dp)) } ?: Box(Modifier.width(28.dp))
+                    bmp?.let { Image(it, null, Modifier.size(28.dp).onGloballyPositioned { c -> iconBounds = screenBoundsOf(view, c) }) }
+                        ?: Box(Modifier.width(28.dp).onGloballyPositioned { c -> iconBounds = screenBoundsOf(view, c) })
                     Text(
                         app.label,
                         Modifier.weight(1f),
