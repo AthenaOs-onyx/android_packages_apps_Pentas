@@ -402,7 +402,7 @@ private fun HentakEditor(pkg: String) {
                 else -> RiskTag()
             }
             RestartTag()
-        }, helpActive = hentakHelpActive, onHelp = onHentakHelp)
+        })
         Segmented(
             listOf("Audio" to PerAppSettingStore.SOURCE_AUDIO, "Game events" to PerAppSettingStore.SOURCE_EVENTS,
                 "Code patch" to PerAppSettingStore.SOURCE_PATCH),

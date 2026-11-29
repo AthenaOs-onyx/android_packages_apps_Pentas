@@ -10,6 +10,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -331,22 +332,30 @@ fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = tru
     }
 }
 
-/** Compact flat M3E "?" button that toggles a floating feature preview. */
+/** Compact flat M3E "?" button: quiet outline when idle, solid primary only when active. */
 @Composable
 fun HelpButton(active: Boolean, onClick: () -> Unit, desc: String = "Preview") {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (active) cs.primary else cs.surfaceContainerHigh, label = "hbg")
-    val fg by animateColorAsState(if (active) cs.onPrimary else cs.onSurfaceVariant, label = "hfg")
+    val bg by animateColorAsState(if (active) cs.primary else Color.Transparent, label = "hbg")
+    val fg by animateColorAsState(
+        if (active) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.62f),
+        label = "hfg",
+    )
+    val stroke by animateColorAsState(
+        if (active) Color.Transparent else cs.outlineVariant.copy(alpha = 0.75f),
+        label = "hbd",
+    )
     Box(
         Modifier
             .size(19.dp)
             .clip(CircleShape)
             .background(bg)
+            .border(1.dp, stroke, CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = desc },
         contentAlignment = Alignment.Center,
     ) {
-        Text("?", style = num(10.5.sp, 700), color = fg)
+        Text("?", style = num(10.5.sp, if (active) 700 else 600), color = fg)
     }
 }
 

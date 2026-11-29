@@ -260,8 +260,6 @@ fun KelirEditor(pkg: String, comfortable: Boolean = false, onCompare: (() -> Uni
                             }
                         },
                         enabled = canHide,
-                        helpActive = kelirHelpActive,
-                        onHelp = onKelirHelp,
                     )
                 }
             }
