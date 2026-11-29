@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import org.yasvara.pentas.data.AppSettings
 
 /** Where Pentas derives its primary/container accent palette from. */
@@ -152,14 +153,24 @@ object PentasColorResolver {
             val secondary = lerp(seed, Color(0xFFB4C0D4), 0.45f)
             val secondaryContainer = lerp(seed, Color(0xFF141822), 0.76f)
             val onSecondaryContainer = lerp(seed, Color.White, 0.82f)
+            val tertiary = hueShift(primary, 35f)
+            val tertiaryContainer = lerp(tertiary, Color(0xFF0B0D12), 0.68f)
+            val onTertiary = if (tertiary.luminance() > 0.45f) Color(0xFF090B10) else Color.White
+            val onTertiaryContainer = lerp(tertiary, Color.White, 0.78f)
             base.copy(
                 primary = primary,
                 onPrimary = onPrimary,
                 primaryContainer = primaryContainer,
                 onPrimaryContainer = onPrimaryContainer,
+                inversePrimary = lerp(seed, Color.Black, 0.35f),
                 secondary = secondary,
                 secondaryContainer = secondaryContainer,
                 onSecondaryContainer = onSecondaryContainer,
+                tertiary = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiaryContainer,
+                onTertiaryContainer = onTertiaryContainer,
+                surfaceTint = primary,
             )
         } else {
             val primary = lerp(seed, Color.Black, 0.28f)
@@ -168,14 +179,32 @@ object PentasColorResolver {
             val onPrimaryContainer = lerp(seed, Color.Black, 0.72f)
             val secondaryContainer = lerp(seed, Color.White, 0.84f)
             val onSecondaryContainer = lerp(seed, Color.Black, 0.68f)
+            val tertiary = hueShift(primary, 35f)
+            val tertiaryContainer = lerp(tertiary, Color.White, 0.76f)
+            val onTertiaryContainer = lerp(tertiary, Color.Black, 0.72f)
             base.copy(
                 primary = primary,
                 onPrimary = onPrimary,
                 primaryContainer = primaryContainer,
                 onPrimaryContainer = onPrimaryContainer,
+                inversePrimary = lerp(seed, Color.White, 0.4f),
                 secondaryContainer = secondaryContainer,
                 onSecondaryContainer = onSecondaryContainer,
+                tertiary = tertiary,
+                onTertiary = Color.White,
+                tertiaryContainer = tertiaryContainer,
+                onTertiaryContainer = onTertiaryContainer,
+                surfaceTint = primary,
             )
         }
+    }
+
+    /** Tertiary accents follow the seed, a third of the wheel away, so sliders and badges match it. */
+    private fun hueShift(color: Color, degrees: Float): Color {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+        hsv[0] = (hsv[0] + degrees) % 360f
+        if (hsv[0] < 0f) hsv[0] += 360f
+        return Color.hsv(hsv[0], hsv[1].coerceAtLeast(0.45f), hsv[2].coerceIn(0.55f, 1f))
     }
 }

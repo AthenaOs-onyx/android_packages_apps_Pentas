@@ -531,7 +531,16 @@ class Sidebar @Inject constructor(
             closing.value = false
         }
         val compactForEdit = editing && !comparing
-        LaunchedEffect(keyboard, compactForEdit, isBottomCockpit, left) {
+        val blurEnabled by settings.enableWindowBlurState
+        LaunchedEffect(keyboard, compactForEdit, isBottomCockpit, left, blurEnabled) {
+            val radius = if (blurEnabled) 32 else 0
+            if (radius > 0) {
+                panelParams.flags = panelParams.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                panelParams.blurBehindRadius = radius
+            } else {
+                panelParams.flags = panelParams.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                panelParams.blurBehindRadius = 0
+            }
             updatePanelLayout(keyboard, compactForEdit, isBottomCockpit, left)
         }
         val slide = remember { Animatable(1f) }

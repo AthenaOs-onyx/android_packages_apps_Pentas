@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import org.yasvara.pentas.R
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Page
+import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.ui.tuner.Tuner
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.PageHeader
@@ -42,9 +43,10 @@ val PanelWidth = 320.dp
 fun Panel(mode: Int) {
     val o = LocalOverlay.current
     val page by o.state.page
+    val alpha = themePanelAlpha()
     Box(
         Modifier.width(PanelWidth).fillMaxHeight().clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)),
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = alpha)),
     ) {
         AnimatedContent(
             page,

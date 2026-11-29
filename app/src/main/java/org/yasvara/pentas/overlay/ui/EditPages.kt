@@ -4,16 +4,20 @@
  */
 package org.yasvara.pentas.overlay.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,9 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,9 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,120 +65,251 @@ import org.yasvara.pentas.data.model.AppRef
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.dock.openInWindow
 import org.yasvara.pentas.overlay.dock.screenBoundsOf
+import org.yasvara.pentas.overlay.handle.HandleStyle
+import org.yasvara.pentas.overlay.handle.HandleVisual
+import org.yasvara.pentas.overlay.handle.rememberHandleConfig
 import org.yasvara.pentas.overlay.tiles.TileAction
 import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.overlay.tiles.tilePainter
+import org.yasvara.pentas.ui.kit.Block
 import org.yasvara.pentas.ui.kit.Glyph
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.PageHeader
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.Section
+import org.yasvara.pentas.ui.kit.Segmented
+import org.yasvara.pentas.ui.kit.SettingRow
+import org.yasvara.pentas.ui.kit.Slider
+import org.yasvara.pentas.ui.kit.SwitchRow
 import org.yasvara.pentas.ui.kit.floatingReorderItem
 import org.yasvara.pentas.ui.kit.label
-import org.yasvara.pentas.ui.kit.moved
 import org.yasvara.pentas.ui.kit.rememberLinearReorderState
+import org.yasvara.pentas.ui.kit.segmentShape
+import org.yasvara.pentas.ui.theme.ColorSource
+import org.yasvara.pentas.ui.theme.PentasColorResolver
+import org.yasvara.pentas.ui.theme.SurfaceMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** Pick and drag-reorder toggles (top row, five slots) and tools (pages of four) from the pool. */
-@OptIn(ExperimentalLayoutApi::class)
+private enum class EditTab(val title: String) {
+    TILES("Tiles"), THEME("Theme"), COLOR("Color"),
+}
+
+/** Tiles, theme, and color, pinned in the panel. The palette popover never mounted on this page. */
 @Composable
 fun EditPage() {
     val o = LocalOverlay.current
-    val cs = MaterialTheme.colorScheme
-    val reg = o.tiles
-    var toggles by remember { mutableStateOf(reg.toggles.map { it.id }) }
-    var tools by remember { mutableStateOf(reg.tools.map { it.id }) }
-    val pool = reg.pool
-    fun commit() { reg.setToggles(toggles); reg.setTools(tools) }
-    SubPage("Edit", trailing = {
-        if (o.settings.quickThemeSwitcherState.value) {
-            RoundButton(
-                R.drawable.sym_palette,
-                "Theme",
-                { o.state.themePickerOpen.value = !o.state.themePickerOpen.value },
-                active = o.state.themePickerOpen.value,
-            )
-        }
-        RoundButton(R.drawable.sym_restart_alt, "Reset", {
-            reg.reset(); toggles = reg.toggles.map { it.id }; tools = reg.tools.map { it.id }
-        })
-    }) {
-        Text(
-            "Tap to add/remove · Hold & drag to reorder",
-            style = label(10.5.sp),
-            color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp),
-        )
-        Section("Toggles · ${toggles.size}/${TileRegistry.TOGGLE_SLOTS}")
-        ReorderableChips(
-            tiles = toggles.mapNotNull(reg::find),
-            onTap = { t -> toggles = toggles - t.id; commit() },
-            onSwap = { from, to -> toggles = toggles.moved(from, to) },
-            onCommit = { commit() },
-        )
-        Section("Tools")
-        ReorderableChips(
-            tiles = tools.mapNotNull(reg::find),
-            onTap = { t -> tools = tools - t.id; commit() },
-            onSwap = { from, to -> tools = tools.moved(from, to) },
-            onCommit = { commit() },
-        )
-        val free = remember(pool, toggles, tools) {
-            pool.filter { it.id !in toggles && it.id !in tools }
-        }
-        if (free.isNotEmpty()) {
-            Section("Available")
-            free.groupBy { it.group }.forEach { (_, group) ->
-                Chips(group, selected = false) { t ->
-                    if (toggles.size < TileRegistry.TOGGLE_SLOTS && t.id != "widgets") {
-                        toggles = toggles + t.id
-                    } else {
-                        tools = tools + t.id
+    val haptic = LocalHapticFeedback.current
+    var tab by remember { mutableStateOf(EditTab.TILES) }
+
+    Column(
+        Modifier.fillMaxSize().padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(Kit.Gap),
+    ) {
+        PageHeader(
+            title = "Edit",
+            onBack = { o.state.home() },
+            back = R.drawable.sym_arrow_back,
+            trailing = {
+                RoundButton(R.drawable.sym_restart_alt, "Reset", onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    when (tab) {
+                        EditTab.TILES -> o.tiles.reset()
+                        EditTab.THEME -> {
+                            o.settings.themeId = "yasvara"
+                            o.settings.handleStyle = HandleStyle.CLASSIC.id
+                        }
+                        EditTab.COLOR -> {
+                            o.settings.colorSource = ColorSource.MONET.key
+                            o.settings.surfaceMode = SurfaceMode.AMOLED.key
+                            o.settings.panelAlpha = 95
+                            o.settings.enableWindowBlur = false
+                        }
                     }
-                    commit()
-                }
+                })
+            },
+        )
+        Segmented(
+            options = EditTab.entries.map { it.title to it },
+            selected = tab,
+            onSelect = {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                tab = it
+            },
+        )
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Kit.Gap),
+        ) {
+            when (tab) {
+                EditTab.TILES -> EditTilesTab()
+                EditTab.THEME -> EditThemeTab()
+                EditTab.COLOR -> EditColorTab()
             }
         }
     }
 }
 
+/** One horizontal toggle row, so a sideways drag matches the home bar. Tools are tap-to-remove. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReorderableChips(
-    tiles: List<TileAction>,
-    onTap: (TileAction) -> Unit,
-    onSwap: (Int, Int) -> Unit,
-    onCommit: () -> Unit,
-) {
+private fun EditTilesTab() {
+    val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
-    val ids = remember(tiles) { tiles.map { it.id } }
-    val reorder = rememberLinearReorderState(horizontal = true, gap = 4.dp)
-    val shape = RoundedCornerShape(16.dp)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        tiles.forEach { t ->
+    val haptic = LocalHapticFeedback.current
+    val reg = o.tiles
+    val toggleTiles = reg.toggles
+    val toolTiles = reg.tools
+    val toggleIds = toggleTiles.map { it.id }
+    val toolIds = toolTiles.map { it.id }
+    var addToToggles by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    DisposableEffect(Unit) { onDispose { o.state.keyboard.value = false } }
+
+    Section("Quick toggles · ${toggleTiles.size}/${TileRegistry.TOGGLE_SLOTS} · Hold and drag")
+    val toggleReorder = rememberLinearReorderState(horizontal = true, gap = 3.dp)
+    Row(
+        Modifier.fillMaxWidth().height(42.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        toggleTiles.forEachIndexed { i, t ->
             key(t.id) {
-                val floating = reorder.draggingId == t.id && reorder.lifted
-                Row(
+                val shape = segmentShape(i, toggleTiles.size.coerceAtLeast(1), false, 18.dp)
+                val floating = toggleReorder.draggingId == t.id && toggleReorder.lifted
+                Box(
                     Modifier
-                        .height(32.dp)
+                        .weight(1f)
+                        .fillMaxHeight()
                         .floatingReorderItem(
-                            state = reorder,
+                            state = toggleReorder,
                             id = t.id,
-                            ids = ids,
+                            ids = toggleIds,
                             shape = shape,
-                            onSwap = onSwap,
-                            onCommit = onCommit,
+                            onSwap = { from, to -> reg.moveToggle(from, to) },
+                            onCommit = { reg.persistOrder() },
                         )
                         .clip(shape)
                         .background(cs.secondaryContainer)
                         .then(if (floating) Modifier.border(1.5.dp, cs.primary, shape) else Modifier)
-                        .clickable { onTap(t) }
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            reg.setToggles(toggleIds - t.id)
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(tilePainter(t), null, Modifier.size(16.dp), tint = cs.onSecondaryContainer)
-                    Text(t.label, style = label(11.5.sp, 550), maxLines = 1, color = cs.onSecondaryContainer)
+                    Icon(tilePainter(t), t.label, Modifier.size(18.dp), tint = cs.onSecondaryContainer)
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(2.dp).size(12.dp)
+                            .clip(CircleShape).background(cs.surfaceContainerHighest.copy(alpha = 0.85f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Glyph(R.drawable.sym_close, cs.onSurfaceVariant, 8.dp)
+                    }
                 }
+            }
+        }
+        repeat((TileRegistry.TOGGLE_SLOTS - toggleTiles.size).coerceAtLeast(0)) {
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, cs.outlineVariant, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(R.drawable.sym_add, cs.outline, 14.dp)
+            }
+        }
+    }
+
+    Section("Tools · ${toolTiles.size} · Tap to remove")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        toolTiles.forEach { t ->
+            key(t.id) {
+                Row(
+                    Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).background(cs.secondaryContainer)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            reg.setTools(toolIds - t.id)
+                        }
+                        .padding(start = 10.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(tilePainter(t), null, Modifier.size(15.dp), tint = cs.onSecondaryContainer)
+                    Text(t.label, style = label(11.sp, 550), maxLines = 1, color = cs.onSecondaryContainer)
+                    Glyph(R.drawable.sym_close, cs.onSecondaryContainer.copy(alpha = 0.65f), 12.dp)
+                }
+            }
+        }
+    }
+
+    val free = reg.pool.filter { tile ->
+        tile.id !in toggleIds && tile.id !in toolIds &&
+            (search.isBlank() || tile.label.contains(search.trim(), ignoreCase = true))
+    }
+    if (reg.pool.any { it.id !in toggleIds && it.id !in toolIds }) {
+        val canToggle = toggleIds.size < TileRegistry.TOGGLE_SLOTS
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Section("Available")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("→ Toggle" to true, "→ Tool" to false).forEach { (txt, isToggle) ->
+                    val on = addToToggles == isToggle && (!isToggle || canToggle)
+                    val enabled = !isToggle || canToggle
+                    Text(
+                        txt,
+                        Modifier.clip(CircleShape)
+                            .background(if (on) cs.primaryContainer else cs.surfaceContainerHigh)
+                            .clickable(enabled = enabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                addToToggles = isToggle
+                            }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = label(10.sp, 600),
+                        color = when {
+                            !enabled -> cs.outline
+                            on -> cs.onPrimaryContainer
+                            else -> cs.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().height(32.dp).clip(CircleShape)
+                .background(cs.surfaceContainerHigh).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Glyph(R.drawable.sym_search, cs.onSurfaceVariant, 14.dp)
+            Box(Modifier.weight(1f)) {
+                if (search.isEmpty()) Text("Filter tiles…", style = label(11.5.sp), color = cs.onSurfaceVariant)
+                BasicTextField(
+                    search,
+                    { search = it },
+                    Modifier.fillMaxWidth().onFocusChanged { o.state.keyboard.value = it.isFocused },
+                    singleLine = true,
+                    textStyle = label(11.5.sp).copy(color = cs.onSurface),
+                    cursorBrush = SolidColor(cs.primary),
+                )
+            }
+            if (search.isNotEmpty()) {
+                Box(
+                    Modifier.size(18.dp).clip(CircleShape).clickable { search = "" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Glyph(R.drawable.sym_close, cs.onSurfaceVariant, 12.dp)
+                }
+            }
+        }
+        free.groupBy { it.group }.forEach { (group, tiles) ->
+            if (group.isNotBlank()) Section(group)
+            AvailableChips(tiles) { tile ->
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                if (addToToggles && canToggle && tile.id != "widgets") reg.setToggles(toggleIds + tile.id)
+                else reg.setTools(toolIds + tile.id)
             }
         }
     }
@@ -174,23 +317,234 @@ private fun ReorderableChips(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Chips(tiles: List<TileAction>, selected: Boolean, onTap: (TileAction) -> Unit) {
+private fun AvailableChips(tiles: List<TileAction>, onTap: (TileAction) -> Unit) {
     val cs = MaterialTheme.colorScheme
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         tiles.forEach { t ->
             Row(
-                Modifier.height(32.dp).clip(RoundedCornerShape(if (selected) 16.dp else 8.dp))
-                    .background(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh)
-                    .clickable { onTap(t) }.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.height(32.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHigh)
+                    .clickable { onTap(t) }
+                    .padding(start = 8.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(tilePainter(t), null, Modifier.size(16.dp), tint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant)
+                Glyph(R.drawable.sym_add, cs.primary, 13.dp)
+                Icon(tilePainter(t), null, Modifier.size(15.dp), tint = cs.onSurfaceVariant)
+                Text(t.label, style = label(11.sp, 550), maxLines = 1, color = cs.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditThemeTab() {
+    val o = LocalOverlay.current
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val currentId by o.settings.themeIdState
+    val handleCfg = rememberHandleConfig(o.settings)
+    val activeStyle by o.settings.handleStyleState
+
+    Section("Gamebar theme")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        o.themes.all.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { theme ->
+                    val selected = theme.id == currentId
+                    val shape = RoundedCornerShape(16.dp)
+                    Row(
+                        Modifier.weight(1f).height(54.dp).clip(shape)
+                            .background(if (selected) cs.primaryContainer else cs.surfaceContainer)
+                            .then(if (selected) Modifier.border(1.5.dp, cs.primary, shape) else Modifier)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                o.settings.themeId = theme.id
+                            }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp))
+                                .background(theme.signatureAccent.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Glyph(theme.iconRes, theme.signatureAccent, 18.dp, theme.name)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                theme.name.substringBefore(" "),
+                                style = label(12.sp, 650),
+                                color = if (selected) cs.onPrimaryContainer else cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                theme.tag,
+                                style = label(9.5.sp),
+                                color = if (selected) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+    Box(
+        Modifier.fillMaxWidth().height(34.dp).clip(CircleShape).background(cs.secondaryContainer)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                o.state.home()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "Preview ${o.themes.find(currentId).name} →",
+            style = label(11.5.sp, 650),
+            color = cs.onSecondaryContainer,
+        )
+    }
+
+    Section("Edge pill")
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        HandleStyle.entries.forEach { st ->
+            val selected = st.id == activeStyle
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                Modifier.width(66.dp).height(68.dp).clip(shape)
+                    .background(if (selected) cs.primaryContainer else cs.surfaceContainer)
+                    .then(if (selected) Modifier.border(1.5.dp, cs.primary, shape) else Modifier)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        o.settings.handleStyle = st.id
+                    }
+                    .padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    HandleVisual(
+                        style = st,
+                        onLeft = false,
+                        isIdle = false,
+                        pressed = false,
+                        floating = false,
+                        config = handleCfg.copy(scale = 0.65f),
+                        previewMode = true,
+                    )
+                }
                 Text(
-                    t.label, style = label(11.5.sp, 550), maxLines = 1,
-                    color = if (selected) cs.onSecondaryContainer else cs.onSurface,
+                    st.label.substringBefore(" "),
+                    style = label(8.5.sp, if (selected) 700 else 500),
+                    color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun EditColorTab() {
+    val o = LocalOverlay.current
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val srcKey by o.settings.colorSourceState
+    val seedArgb by o.settings.customSeedColorState
+    val surfaceKey by o.settings.surfaceModeState
+    val alphaPct by o.settings.panelAlphaState
+    val blurOn by o.settings.enableWindowBlurState
+    val applyApp by o.settings.applyColorToAppState
+
+    Block(padding = 10.dp) {
+        SettingRow("Accent palette")
+        Segmented(
+            options = listOf(
+                "Monet" to ColorSource.MONET.key,
+                "Custom" to ColorSource.CUSTOM.key,
+                "Theme" to ColorSource.SIGNATURE.key,
+            ),
+            selected = srcKey,
+            onSelect = {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                o.settings.colorSource = it
+            },
+        )
+        if (srcKey == ColorSource.CUSTOM.key) {
+            PentasColorResolver.presets.chunked(4).forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    row.forEach { preset ->
+                        val selected = preset.argb == seedArgb
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(Color(preset.argb))
+                                .then(
+                                    if (selected) Modifier.border(2.5.dp, cs.onSurface, CircleShape)
+                                    else Modifier.border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape),
+                                )
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    o.settings.customSeedColor = preset.argb
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) Glyph(R.drawable.sym_check, Color(0xFF090B10), 16.dp)
+                        }
+                    }
+                }
+            }
+            val hsv = remember(seedArgb) {
+                FloatArray(3).also { android.graphics.Color.colorToHSV(seedArgb, it) }
+            }
+            var hue by remember { mutableFloatStateOf(hsv[0]) }
+            LaunchedEffect(seedArgb) {
+                if (abs(hsv[0] - hue) > 1.5f) hue = hsv[0]
+            }
+            SettingRow("Custom hue", value = "${hue.roundToInt()}°")
+            Canvas(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape)) {
+                drawRect(Brush.horizontalGradient((0..6).map { Color.hsv(it * 60f, 0.85f, 1f) }))
+            }
+            Slider(
+                value = hue,
+                onChange = { h ->
+                    hue = h
+                    o.settings.customSeedColor = Color.hsv(h, 0.78f, 0.98f).toArgb()
+                },
+                range = 0f..360f,
+            )
+        }
+    }
+    Block(padding = 10.dp) {
+        SettingRow("Surface")
+        Segmented(
+            options = listOf(
+                "AMOLED" to SurfaceMode.AMOLED.key,
+                "Elevated" to SurfaceMode.ELEVATED.key,
+                "Glass" to SurfaceMode.GLASS.key,
+            ),
+            selected = surfaceKey,
+            onSelect = {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                o.settings.surfaceMode = it
+            },
+        )
+        SettingRow("Panel opacity", value = "$alphaPct%")
+        Slider(
+            value = alphaPct.toFloat(),
+            onChange = { o.settings.panelAlpha = it.roundToInt() },
+            range = 65f..100f,
+        )
+        SwitchRow("Window blur", blurOn, { o.settings.enableWindowBlur = it })
+        SwitchRow("Apply color to Pentas app", applyApp, { o.settings.applyColorToApp = it })
     }
 }
 

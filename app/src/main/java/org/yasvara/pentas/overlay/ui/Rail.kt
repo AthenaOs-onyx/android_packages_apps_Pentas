@@ -49,6 +49,7 @@ import org.yasvara.pentas.R
 import org.yasvara.pentas.data.model.AppRef
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.Page
+import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.dock.openInWindow
 import org.yasvara.pentas.overlay.dock.screenBoundsOf
 import org.yasvara.pentas.ui.kit.Glyph
@@ -78,9 +79,10 @@ fun Rail(close: () -> Unit) {
     val since by o.state.recordingSinceMs
     val paused by o.state.recordingPaused
     val recorded by o.state.recordedMs
+    val alpha = themePanelAlpha()
     Column(
         Modifier.width(52.dp).fillMaxHeight().clip(RoundedCornerShape(26.dp))
-            .background(cs.surface.copy(alpha = 0.96f)).padding(vertical = 10.dp),
+            .background(cs.surface.copy(alpha = alpha)).padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
