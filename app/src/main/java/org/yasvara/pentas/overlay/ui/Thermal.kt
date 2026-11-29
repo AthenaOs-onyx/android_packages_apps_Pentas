@@ -40,10 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +49,9 @@ import org.yasvara.pentas.R
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.thermal.ThermalProfiles
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.label
 
 private const val KEY_PINS = "pentas_thermal_pins"
@@ -94,7 +94,7 @@ private fun ThermalModel.name(i: Int) = options.firstOrNull { it.index == i }?.n
 fun ThermalSwitcher() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalPentasHaptics.current
     val pkg = o.pkg ?: return
     val (model, _) = rememberThermal()
     var current by o.state.profile
@@ -102,7 +102,7 @@ fun ThermalSwitcher() {
     fun pick(i: Int) {
         current = i
         o.perApp.setThermalProfile(pkg, i)
-        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        haptics.play(HapticToken.ChipSelect)
     }
     val pins = model.pins
     val pos = pins.indexOf(current)
@@ -127,8 +127,14 @@ fun ThermalSwitcher() {
                     ) { c, d -> drag += d; c.consume() }
                 }
                 .combinedClickable(
-                    onLongClick = { o.state.profileList.value = true },
-                    onClick = { o.state.profileList.value = true },
+                    onLongClick = {
+                        haptics.play(HapticToken.DrawerExpand)
+                        o.state.profileList.value = true
+                    },
+                    onClick = {
+                        haptics.play(HapticToken.DrawerExpand)
+                        o.state.profileList.value = true
+                    },
                 )
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -175,11 +181,15 @@ fun ThermalSwitcher() {
 fun ProfileList() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val pkg = o.pkg ?: return
     val (model, setPins) = rememberThermal()
     val pins = model.pins
     var current by o.state.profile
-    val close = { o.state.profileList.value = false }
+    val close = {
+        haptics.play(HapticToken.PanelDismiss)
+        o.state.profileList.value = false
+    }
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(interactionSource = null, indication = null, onClick = close),
         contentAlignment = Alignment.Center,
@@ -201,7 +211,8 @@ fun ProfileList() {
                         .clickable {
                             current = opt.index
                             o.perApp.setThermalProfile(pkg, opt.index)
-                            close()
+                            haptics.play(HapticToken.ChipSelect)
+                            o.state.profileList.value = false
                         }
                         .padding(start = 10.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -217,6 +228,7 @@ fun ProfileList() {
                     )
                     Box(
                         Modifier.size(28.dp).clip(CircleShape).clickable {
+                            haptics.play(if (!pinned) HapticToken.SwitchOn else HapticToken.SwitchOff)
                             setPins(if (pinned) pins - opt.index else pins + opt.index)
                         },
                         contentAlignment = Alignment.Center,

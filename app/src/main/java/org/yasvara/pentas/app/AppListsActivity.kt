@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.app
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -228,9 +231,13 @@ private fun AddAppSheet(candidates: List<AppLists.Row>, kind: AppKind, deps: App
             }
             LazyColumn(Modifier.fillMaxWidth().height(420.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(shown, key = { it.app.pkg }) { row ->
+                    val haptics = LocalPentasHaptics.current
                     Row(
                         Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(16.dp))
-                            .clickable { onDone(row.app.pkg) }.padding(horizontal = 8.dp),
+                            .clickable {
+                                haptics.play(HapticToken.SuccessCelebration)
+                                onDone(row.app.pkg)
+                            }.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {

@@ -28,6 +28,8 @@ import org.yasvara.pentas.telemetry.FpsInteractor
 import org.yasvara.pentas.telemetry.PantauClient
 import org.yasvara.pentas.telemetry.TelemetryBus
 import org.yasvara.pentas.telemetry.network.NetworkTelemetry
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.PentasHaptics
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -64,6 +66,7 @@ class WidgetOverlay @Inject constructor(
     private val pantau: PantauClient,
 ) {
     private val wm = context.getSystemService(WindowManager::class.java)
+    private val haptics = PentasHaptics.get(context)
     private val views = mutableMapOf<Widget, Pair<View, WindowManager.LayoutParams>>()
     private var scope: CoroutineScope? = null
     private var busOn = false
@@ -298,6 +301,7 @@ class WidgetOverlay @Inject constructor(
                     val dy = (ev.rawY - downRawY).toInt()
                     if (!dragged && (abs(dx) > 6 || abs(dy) > 6)) {
                         dragged = true
+                        haptics.play(HapticToken.ThumbGrab)
                     }
                     if (dragged) {
                         val nx = (origX + dx).coerceIn(0, maxX)
@@ -313,12 +317,14 @@ class WidgetOverlay @Inject constructor(
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragged) {
+                        haptics.play(HapticToken.EdgeSnap)
                         settings.savePosition(w, p.x, p.y)
                     } else if (ev.actionMasked == MotionEvent.ACTION_UP &&
                         w == Widget.PROCESSES &&
                         downLocalY <= 68f
                     ) {
                         // Direct tap on `Processes · All / Apps / Threads` header cycles mode live!
+                        haptics.play(HapticToken.ChipSelect)
                         cycleProcessesMode()
                     }
                     true
@@ -341,7 +347,10 @@ class WidgetOverlay @Inject constructor(
             WidgetFrame(
                 widget = w, overlay = this,
                 onDrag = { dx, dy -> p.x += dx.toInt(); p.y += dy.toInt(); runCatching { wm.updateViewLayout(v, p) } },
-                onDragEnd = { settings.savePosition(w, p.x, p.y) },
+                onDragEnd = {
+                    haptics.play(HapticToken.EdgeSnap)
+                    settings.savePosition(w, p.x, p.y)
+                },
             )
         }
         return (v to p).also { views[w] = it }

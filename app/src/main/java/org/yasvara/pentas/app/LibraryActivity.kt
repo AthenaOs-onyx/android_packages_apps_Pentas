@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.app
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -418,7 +421,13 @@ private fun PortraitHeroCard(game: GameEntry, deps: LibraryDeps) {
                 .aspectRatio(2f)
                 .clip(RoundedCornerShape(28.dp, 28.dp, 6.dp, 6.dp))
                 .background(cs.surfaceContainerHigh)
-                .clickable { GameActivity.start(ctx, game.packageName) },
+                .let { mod ->
+                    val haptics = LocalPentasHaptics.current
+                    mod.clickable {
+                        haptics.play(HapticToken.TapLight)
+                        GameActivity.start(ctx, game.packageName)
+                    }
+                },
         ) {
             banner?.let {
                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -472,8 +481,12 @@ private fun SplitTileGameCard(game: GameEntry, deps: LibraryDeps) {
     val pressed by src.collectIsPressedAsState()
     val outer by animateDpAsState(if (pressed) 16.dp else 24.dp, Kit.fast(), label = "tile_r")
 
+    val haptics = LocalPentasHaptics.current
     Column(
-        Modifier.fillMaxWidth().clickable(src, null) { GameActivity.start(ctx, game.packageName) },
+        Modifier.fillMaxWidth().clickable(src, null) {
+            haptics.play(HapticToken.TapLight)
+            GameActivity.start(ctx, game.packageName)
+        },
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Box(
@@ -544,7 +557,13 @@ private fun CompactGameRow(
         Modifier.fillMaxWidth()
             .clip(Kit.connected(index, count, 24.dp, 6.dp))
             .background(cs.surfaceContainer)
-            .clickable(onClick = onTune)
+            .let { mod ->
+                val haptics = LocalPentasHaptics.current
+                mod.clickable {
+                    haptics.play(HapticToken.TapLight)
+                    onTune()
+                }
+            }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1000,9 +1019,14 @@ private fun AddGameSheet(deps: LibraryDeps, existing: Set<String>, onDone: () ->
                     val bmp by produceState<ImageBitmap?>(null, app.packageName) {
                         value = withContext(Dispatchers.IO) { deps.icons().icon(app.packageName, 96) }
                     }
+                    val haptics = LocalPentasHaptics.current
                     Row(
                         Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp))
-                            .clickable { deps.appLists().setKind(app.packageName, AppKind.GAME); onDone() }
+                            .clickable {
+                                haptics.play(HapticToken.SuccessCelebration)
+                                deps.appLists().setKind(app.packageName, AppKind.GAME)
+                                onDone()
+                            }
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),

@@ -53,6 +53,8 @@ import org.yasvara.pentas.thermal.PerfTuner
 import org.yasvara.pentas.touch.GameTouchModeManager
 import org.yasvara.pentas.touch.RateMeter
 import org.yasvara.pentas.ui.kit.Block
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.RangeSlider
 import org.yasvara.pentas.ui.kit.Section
 import org.yasvara.pentas.ui.kit.Segmented
@@ -221,6 +223,7 @@ fun GameClocks(pkg: String) {
 @Composable
 fun ClockEditor(perf: PerfTuner, profile: PerfTuner.PerfProfile, editable: Boolean = true, onCommit: (PerfTuner.PerfProfile) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     var live by remember { mutableStateOf(emptyMap<Int, Long>()) }
     var gpuCap by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -253,7 +256,10 @@ fun ClockEditor(perf: PerfTuner, profile: PerfTuner.PerfProfile, editable: Boole
     }
     if (editable && !profile.isDefault) Text(
         "Reset to stock",
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onCommit(PerfTuner.PerfProfile()) }.padding(8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+            haptics.play(HapticToken.WarningAlert)
+            onCommit(PerfTuner.PerfProfile())
+        }.padding(8.dp),
         style = label(12.sp, 600), color = cs.error,
     )
 }
@@ -322,6 +328,7 @@ fun TouchEditor(pkg: String, pad: Boolean) {
 @Composable
 private fun TouchPad() {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val view = LocalView.current
     val meter = remember { RateMeter() }
     var hz by remember { mutableIntStateOf(0) }
@@ -337,6 +344,8 @@ private fun TouchPad() {
                     meter.reset()
                     points.clear()
                     points += down.position
+                    var highestTier = 0
+                    haptics.play(HapticToken.ThumbGrab)
                     try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
@@ -356,6 +365,17 @@ private fun TouchPad() {
                             meter.update(latestTime)
                             hz = meter.instantHz
                             peak = meter.peakHz
+                            val tier = when {
+                                hz >= 480 -> 4
+                                hz >= 360 -> 3
+                                hz >= 240 -> 2
+                                hz >= 120 -> 1
+                                else -> 0
+                            }
+                            if (tier > highestTier) {
+                                highestTier = tier
+                                haptics.play(if (tier >= 4) HapticToken.SuccessCelebration else HapticToken.ChipSelect)
+                            }
                             if (!anyPressed) break
                         }
                     } finally {
@@ -381,6 +401,7 @@ private fun TouchPad() {
 @Composable
 private fun HentakEditor(pkg: String) {
     val store = rememberTuning().perApp()
+    val haptics = LocalPentasHaptics.current
     var mode by remember(pkg) { mutableIntStateOf(store.hentakMode(pkg)) }
     var sens by remember(pkg) { mutableFloatStateOf(store.hentakSensitivity(pkg)) }
     var source by remember(pkg) { mutableIntStateOf(store.hentakSource(pkg)) }
@@ -392,7 +413,15 @@ private fun HentakEditor(pkg: String) {
         Segmented(
             listOf("Off" to PerAppSettingStore.HENTAK_OFF, "On" to PerAppSettingStore.HENTAK_ON,
                 "Strong" to PerAppSettingStore.HENTAK_STRONG),
-            selected = mode, onSelect = { mode = it; store.setHentakMode(pkg, it) },
+            selected = mode,
+            onSelect = {
+                mode = it
+                store.setHentakMode(pkg, it)
+                when (it) {
+                    PerAppSettingStore.HENTAK_STRONG -> haptics.play(HapticToken.SuccessCelebration)
+                    PerAppSettingStore.HENTAK_ON -> haptics.play(HapticToken.SwitchOn)
+                }
+            },
         )
         if (mode == PerAppSettingStore.HENTAK_OFF) return@Block
         SettingRow("Source", tag = {
@@ -409,7 +438,18 @@ private fun HentakEditor(pkg: String) {
             selected = source, onSelect = { source = it; store.setHentakSource(pkg, it) },
         )
         SettingRow("Sensitivity", value = "%.1f×".format(sens))
-        Slider(sens, { sens = it }, range = 0.5f..1.5f, steps = 9, onCommit = { store.setHentakSensitivity(pkg, it) })
+        Slider(
+            sens,
+            { sens = it },
+            range = 0.5f..1.5f,
+            steps = 9,
+            onCommit = {
+                store.setHentakSensitivity(pkg, it)
+                haptics.play(
+                    if (mode == PerAppSettingStore.HENTAK_STRONG) HapticToken.SuccessCelebration else HapticToken.SwitchOn
+                )
+            },
+        )
     }
 }
 
@@ -433,4 +473,3 @@ fun SoundEditor(pkg: String?) {
     }
     if (pkg != null) NadaEditor(pkg)
 }
-

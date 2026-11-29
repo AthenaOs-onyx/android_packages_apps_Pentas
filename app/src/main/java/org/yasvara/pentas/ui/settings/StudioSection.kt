@@ -66,7 +66,10 @@ import org.yasvara.pentas.overlay.handle.HandleVisual
 import org.yasvara.pentas.overlay.handle.rememberHandleConfig
 import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+import org.yasvara.pentas.ui.kit.PentasHaptics
 import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.SettingRow
 import org.yasvara.pentas.ui.kit.Slider
@@ -146,10 +149,7 @@ fun PentasCustomizationStudio(
         Segmented(
             options = listOf("Gamebar" to StudioMode.GAMEBAR, "Game Library" to StudioMode.LIBRARY),
             selected = studioMode,
-            onSelect = {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                studioMode = it
-            },
+            onSelect = { studioMode = it },
             height = 40.dp,
         )
 
@@ -229,7 +229,6 @@ fun PentasCustomizationStudio(
                         options = GamebarTab.entries.map { it.label to it },
                         selected = gamebarTab,
                         onSelect = {
-                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                             gamebarTab = it
                             if (it == GamebarTab.PILL) previewOpen = false
                             if (it == GamebarTab.THEME || it == GamebarTab.QS) previewOpen = true
@@ -691,7 +690,6 @@ private fun PillStudioTab(settings: AppSettings, onPick: () -> Unit) {
                 options = listOf("Left Edge" to true, "Right Edge" to false),
                 selected = settings.x < 0,
                 onSelect = { left ->
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     settings.x = if (left) -1 else 1
                     onPick()
                 },
@@ -760,8 +758,25 @@ private fun PillStudioTab(settings: AppSettings, onPick: () -> Unit) {
             SettingRow("Auto-Dim Delay", value = if (settings.handleAutoHideSecState.value == 0) "Off" else "${settings.handleAutoHideSecState.value}s")
             Slider(settings.handleAutoHideSecState.value.toFloat(), { settings.handleAutoHideSec = it.toInt() }, range = 0f..10f)
 
+            val pentasHaptics = LocalPentasHaptics.current
+            var hapticTier by remember { mutableIntStateOf(pentasHaptics.intensityLevel) }
             SettingRow("Glow / Pulse Effect") { Toggle(settings.handleGlowEnabledState.value, { settings.handleGlowEnabled = it }) }
             SettingRow("Haptic Feedback") { Toggle(settings.handleHapticsState.value, { settings.handleHaptics = it }) }
+            Text("UI Haptic Intensity", style = label(11.sp, 600), color = cs.onSurfaceVariant)
+            Segmented(
+                options = listOf(
+                    "Off" to PentasHaptics.LEVEL_OFF,
+                    "Soft" to PentasHaptics.LEVEL_SOFT,
+                    "Crisp" to PentasHaptics.LEVEL_CRISP,
+                    "Strong" to PentasHaptics.LEVEL_STRONG,
+                ),
+                selected = hapticTier,
+                onSelect = { tier ->
+                    hapticTier = tier
+                    pentasHaptics.setIntensityLevel(tier)
+                },
+                height = 30.dp,
+            )
 
             Text("Swipe Up Quick Action", style = label(11.sp, 600), color = cs.onSurfaceVariant)
             Segmented(
@@ -799,10 +814,7 @@ private fun ColorStudioTab(settings: AppSettings) {
             Segmented(
                 options = ColorSource.entries.map { it.label to it.key },
                 selected = src,
-                onSelect = {
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                    settings.colorSource = it
-                },
+                onSelect = { settings.colorSource = it },
                 height = 34.dp,
             )
 
@@ -1070,7 +1082,6 @@ private fun LibraryStudioControls(
                 ),
                 selected = settings.libraryPortraitStyleState.value,
                 onSelect = {
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     settings.libraryPortraitStyle = it
                     settings.libraryCompact = (it == "compact_list")
                     onSelectPreviewOrientation(false)
@@ -1093,7 +1104,6 @@ private fun LibraryStudioControls(
                 ),
                 selected = settings.libraryLandscapeStyleState.value,
                 onSelect = {
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                     settings.libraryLandscapeStyle = it
                     onSelectPreviewOrientation(true)
                 },

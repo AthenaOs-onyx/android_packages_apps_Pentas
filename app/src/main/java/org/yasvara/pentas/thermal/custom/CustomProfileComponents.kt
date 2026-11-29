@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.thermal.custom
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import org.yasvara.pentas.ui.kit.Sym
 
 import androidx.compose.foundation.background
@@ -131,7 +134,13 @@ private fun SourceRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .let { mod ->
+                val haptics = LocalPentasHaptics.current
+                mod.clickable {
+                    haptics.play(HapticToken.TapLight)
+                    onClick()
+                }
+            }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -234,7 +243,11 @@ fun ThrottleLevelRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+            val haptics = LocalPentasHaptics.current
+            IconButton(onClick = {
+                haptics.play(HapticToken.WarningAlert)
+                onRemove()
+            }, modifier = Modifier.size(28.dp)) {
                 Icon(
                     imageVector = Sym.Delete,
                     contentDescription = "Remove level",

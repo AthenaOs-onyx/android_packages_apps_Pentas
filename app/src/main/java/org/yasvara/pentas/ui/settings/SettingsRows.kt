@@ -4,6 +4,8 @@
  */
 package org.yasvara.pentas.ui.settings
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.Sym
 
 import androidx.compose.foundation.background
@@ -36,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,6 +77,7 @@ fun <T> SettingsDropdownRow(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalPentasHaptics.current
     var expanded by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     var anchorWidthPx by remember { mutableStateOf(0) }
@@ -89,7 +93,10 @@ fun <T> SettingsDropdownRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = enabled) { expanded = true }
+                .clickable(enabled = enabled) {
+                    haptics.play(HapticToken.DrawerExpand)
+                    expanded = true
+                }
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -119,13 +126,20 @@ fun <T> SettingsDropdownRow(
         }
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
+            onDismissRequest = {
+                haptics.play(HapticToken.PanelDismiss)
+                expanded = false
+            },
             modifier = menuModifier,
         ) {
             options.forEach { opt ->
                 DropdownMenuItem(
                     text = { renderItem(opt) },
-                    onClick = { onSelect(opt); expanded = false },
+                    onClick = {
+                        haptics.play(HapticToken.ChipSelect)
+                        onSelect(opt)
+                        expanded = false
+                    },
                     trailingIcon = if (isSelected(opt)) {
                         {
                             Icon(
@@ -154,8 +168,11 @@ fun SettingsIntSliderRow(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalPentasHaptics.current
     var pos by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    var lastCur by remember(value) { mutableIntStateOf(value) }
     val cur = pos.roundToInt().coerceIn(range.first, range.last)
+    val span = (range.last - range.first).coerceAtLeast(1)
     val steps = (range.last - range.first - 1).coerceAtLeast(0)
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -177,7 +194,18 @@ fun SettingsIntSliderRow(
         }
         Slider(
             value = pos,
-            onValueChange = { pos = it },
+            onValueChange = { nextPos ->
+                pos = nextPos
+                val nextCur = nextPos.roundToInt().coerceIn(range.first, range.last)
+                if (nextCur != lastCur) {
+                    lastCur = nextCur
+                    if (nextCur == range.first || nextCur == range.last) {
+                        haptics.play(HapticToken.BoundaryLimit)
+                    } else {
+                        haptics.play(HapticToken.SliderStep((nextCur - range.first).toFloat() / span))
+                    }
+                }
+            },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             steps = steps,
             enabled = enabled,
@@ -204,7 +232,12 @@ fun SettingsValueSlider(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalPentasHaptics.current
     var pos by remember(value) { mutableFloatStateOf(value) }
+    val span = (range.endInclusive - range.start).coerceAtLeast(1e-6f)
+    var lastBucket by remember(value) {
+        mutableIntStateOf((((value - range.start) / span).coerceIn(0f, 1f) * 20f).roundToInt())
+    }
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -223,7 +256,19 @@ fun SettingsValueSlider(
         }
         Slider(
             value = pos,
-            onValueChange = { pos = it },
+            onValueChange = { nextPos ->
+                pos = nextPos
+                val norm = ((nextPos - range.start) / span).coerceIn(0f, 1f)
+                val b = (norm * 20f).roundToInt()
+                if (b != lastBucket) {
+                    lastBucket = b
+                    if (b == 0 || b == 20) {
+                        haptics.play(HapticToken.BoundaryLimit)
+                    } else {
+                        haptics.play(HapticToken.SliderStep(norm))
+                    }
+                }
+            },
             valueRange = range,
             enabled = enabled,
             onValueChangeFinished = { onCommit(pos) },
@@ -294,4 +339,3 @@ private fun formatKhzLocal(khz: Long): String =
 private fun formatMhzLocal(mhz: Long): String =
     if (mhz >= 1000L) "%.2f GHz".format(mhz / 1000.0)
     else "$mhz MHz"
-

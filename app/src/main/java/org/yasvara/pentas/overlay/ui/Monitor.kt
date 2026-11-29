@@ -92,7 +92,9 @@ import org.yasvara.pentas.telemetry.PanelRates
 import org.yasvara.pentas.telemetry.TelemetrySnapshot
 import org.yasvara.pentas.ui.kit.Block
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.SettingRow
@@ -169,9 +171,13 @@ private fun mem(kb: Long) = if (kb >= 1 shl 20) "%.1f GB".format(kb / 1_048_576f
 @Composable
 private fun RowScope.Tile(m: Metric, morph: List<Modifier>, content: @Composable () -> Unit) {
     val o = LocalOverlay.current
+    val haptics = LocalPentasHaptics.current
     Column(
         Modifier.weight(1f).then(morph[m.ordinal]).height(86.dp).clip(RoundedCornerShape(Kit.Card))
-            .background(MaterialTheme.colorScheme.surfaceContainer).clickable { o.state.toggle(m) }
+            .background(MaterialTheme.colorScheme.surfaceContainer).clickable {
+                haptics.play(HapticToken.DrawerExpand)
+                o.state.toggle(m)
+            }
             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 7.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) { content() }
@@ -289,6 +295,7 @@ private fun Tiles(morph: List<Modifier>) {
 private fun Tabs(open: Metric, morph: List<Modifier>) {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val s by o.bus.snapshot.collectAsState()
     val fps by o.fps.realFpsHistory.collectAsState()
     val now = fps.lastOrNull() ?: 0f
@@ -300,7 +307,10 @@ private fun Tabs(open: Metric, morph: List<Modifier>) {
             Column(
                 Modifier.weight(1f).then(if (on) Modifier else morph[m.ordinal]).fillMaxHeight()
                     .clip(segmentShape(m.ordinal, Metric.entries.size, on, 20.dp)).background(bg)
-                    .selectable(on, role = Role.Tab) { o.state.toggle(m) },
+                    .selectable(on, role = Role.Tab) {
+                        haptics.play(if (on) HapticToken.PanelDismiss else HapticToken.ChipSelect)
+                        o.state.toggle(m)
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Text(m.name, style = label(10.sp, 600), color = dim)
@@ -359,6 +369,7 @@ private fun Temp(c: Float) {
 private fun ColumnScope.FpsCard() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val s by o.bus.snapshot.collectAsState()
     val fps by o.fps.realFpsHistory.collectAsState()
     val panel = rememberPanelRates()
@@ -397,7 +408,10 @@ private fun ColumnScope.FpsCard() {
                 shortLbl,
                 Modifier.clip(RoundedCornerShape(if (on) 14.dp else 8.dp))
                     .background(if (on) cs.secondaryContainer else cs.surfaceContainerHigh)
-                    .clickable { o.widgets.settings.setEnabled(w, !on) }
+                    .clickable {
+                        haptics.play(if (!on) HapticToken.SwitchOn else HapticToken.SwitchOff)
+                        o.widgets.settings.setEnabled(w, !on)
+                    }
                     .padding(horizontal = 6.dp, vertical = 5.dp),
                 style = label(10.5.sp, if (on) 600 else 500),
                 color = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant,
@@ -536,6 +550,7 @@ private fun Graph(values: List<Float>, top: Float, guides: List<Float>, modifier
 fun WidgetsPage() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val set = o.widgets.settings
     DisposableEffect(Unit) {
         o.widgets.editing.value = true
@@ -558,7 +573,10 @@ fun WidgetsPage() {
                                 f.label,
                                 Modifier.clip(RoundedCornerShape(if (on) 10.dp else 6.dp))
                                     .background(if (on) cs.secondaryContainer else cs.surfaceContainerHigh)
-                                    .clickable { set.setShows(w, f, !on) }
+                                    .clickable {
+                                        haptics.play(if (!on) HapticToken.SwitchOn else HapticToken.SwitchOff)
+                                        set.setShows(w, f, !on)
+                                    }
                                     .padding(horizontal = 7.dp, vertical = 3.dp),
                                 style = label(10.5.sp, if (on) 600 else 500),
                                 color = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant,

@@ -11,6 +11,7 @@
     <permission android:name="org.yasvara.pentas.permission.READ_PROCESSES" android:protectionLevel="signature|privileged" />
     <uses-permission android:name="org.yasvara.pentas.permission.READ_PROCESSES" />
 
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.GET_TASKS" />
     <uses-permission android:name="android.permission.REAL_GET_TASKS" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />

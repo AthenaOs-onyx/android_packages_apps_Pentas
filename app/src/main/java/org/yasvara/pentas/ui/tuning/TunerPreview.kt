@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.ui.tuning
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -332,7 +335,13 @@ private fun ControlPill(text: String, active: Boolean, onClick: () -> Unit) {
             .height(26.dp)
             .clip(CircleShape)
             .background(if (active) cs.primaryContainer else cs.surfaceContainerHigh)
-            .clickable(role = Role.Button, onClick = onClick)
+            .let { mod ->
+                val haptics = LocalPentasHaptics.current
+                mod.clickable(role = Role.Button) {
+                    haptics.play(HapticToken.ChipSelect)
+                    onClick()
+                }
+            }
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

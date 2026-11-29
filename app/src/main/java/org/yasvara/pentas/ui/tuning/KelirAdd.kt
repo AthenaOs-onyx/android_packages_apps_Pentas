@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.ui.tuning
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -61,9 +64,13 @@ internal fun KelirAdd(
         Section("Start from")
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((name, _, starter) in KelirPresets.usable(depth?.ready)) {
+                val haptics = LocalPentasHaptics.current
                 Column(
                     Modifier.width(92.dp).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainer)
-                        .clickable(role = Role.Button) { onStart(starter) }.padding(8.dp),
+                        .clickable(role = Role.Button) {
+                            haptics.play(HapticToken.SuccessCelebration)
+                            onStart(starter)
+                        }.padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(name, style = label(12.sp, 600), color = cs.onSurface)
@@ -101,7 +108,13 @@ internal fun KelirAdd(
                         Column(
                             Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(16.dp))
                                 .background(if (ok) cs.surfaceContainer else cs.surfaceContainerLow)
-                                .clickable(enabled = ok, role = Role.Button) { onAdd(kind.ordinal) }
+                                .let { mod ->
+                                    val haptics = LocalPentasHaptics.current
+                                    mod.clickable(enabled = ok, role = Role.Button) {
+                                        haptics.play(HapticToken.SuccessCelebration)
+                                        onAdd(kind.ordinal)
+                                    }
+                                }
                                 .padding(horizontal = 9.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {

@@ -4,6 +4,10 @@
  */
 package org.yasvara.pentas.settings.fpsstats
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+import org.yasvara.pentas.ui.kit.rememberPentasHaptics
+
 import org.yasvara.pentas.ui.kit.Sym
 
 import android.content.Intent
@@ -45,6 +49,11 @@ class FpsStatsActivity : Hilt_FpsStatsActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
+            val haptics = rememberPentasHaptics()
+            CompositionLocalProvider(
+                LocalPentasHaptics provides haptics,
+                LocalHapticFeedback provides haptics,
+            ) {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     background = Color(0xFF0D0E1A),
@@ -63,6 +72,7 @@ class FpsStatsActivity : Hilt_FpsStatsActivity() {
                     },
                     packageManager = packageManager,
                 )
+            }
             }
         }
     }
@@ -166,6 +176,7 @@ fun SessionRow(
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val haptics = LocalPentasHaptics.current
     val dateFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val dayFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
     val today = remember { dayFormat.format(Date()) }
@@ -184,7 +195,10 @@ fun SessionRow(
             .fillMaxWidth()
             .background(ChartCardBg, RoundedCornerShape(12.dp))
             .border(0.5.dp, ChartCardBorder, RoundedCornerShape(12.dp))
-            .clickable { onClick() }
+            .clickable {
+                haptics.play(HapticToken.TapLight)
+                onClick()
+            }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -273,7 +287,10 @@ fun SessionRow(
 
         // Delete button
         IconButton(
-            onClick = onDelete,
+            onClick = {
+                haptics.play(HapticToken.WarningAlert)
+                onDelete()
+            },
             modifier = Modifier.size(32.dp),
         ) {
             Icon(

@@ -52,9 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,7 +71,9 @@ import org.yasvara.pentas.overlay.tiles.TileRegistry
 import org.yasvara.pentas.overlay.tiles.tilePainter
 import org.yasvara.pentas.ui.kit.Block
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.PageHeader
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.Section
@@ -99,7 +99,7 @@ private enum class EditTab(val title: String) {
 @Composable
 fun EditPage() {
     val o = LocalOverlay.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalPentasHaptics.current
     var tab by remember { mutableStateOf(EditTab.TILES) }
 
     Column(
@@ -112,7 +112,7 @@ fun EditPage() {
             back = R.drawable.sym_arrow_back,
             trailing = {
                 RoundButton(R.drawable.sym_restart_alt, "Reset", onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    haptics.play(HapticToken.WarningAlert)
                     when (tab) {
                         EditTab.TILES -> o.tiles.reset()
                         EditTab.THEME -> {
@@ -132,10 +132,7 @@ fun EditPage() {
         Segmented(
             options = EditTab.entries.map { it.title to it },
             selected = tab,
-            onSelect = {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                tab = it
-            },
+            onSelect = { tab = it },
         )
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -156,7 +153,7 @@ fun EditPage() {
 private fun EditTilesTab() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalPentasHaptics.current
     val reg = o.tiles
     val toggleTiles = reg.toggles
     val toolTiles = reg.tools
@@ -192,7 +189,7 @@ private fun EditTilesTab() {
                         .background(cs.secondaryContainer)
                         .then(if (floating) Modifier.border(1.5.dp, cs.primary, shape) else Modifier)
                         .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            haptics.play(HapticToken.WarningAlert)
                             reg.setToggles(toggleIds - t.id)
                         },
                     contentAlignment = Alignment.Center,
@@ -227,7 +224,7 @@ private fun EditTilesTab() {
                 Row(
                     Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).background(cs.secondaryContainer)
                         .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            haptics.play(HapticToken.WarningAlert)
                             reg.setTools(toolIds - t.id)
                         }
                         .padding(start = 10.dp, end = 8.dp),
@@ -263,7 +260,7 @@ private fun EditTilesTab() {
                         Modifier.clip(CircleShape)
                             .background(if (on) cs.primaryContainer else cs.surfaceContainerHigh)
                             .clickable(enabled = enabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                haptics.play(HapticToken.ChipSelect)
                                 addToToggles = isToggle
                             }
                             .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -297,7 +294,10 @@ private fun EditTilesTab() {
             }
             if (search.isNotEmpty()) {
                 Box(
-                    Modifier.size(18.dp).clip(CircleShape).clickable { search = "" },
+                    Modifier.size(18.dp).clip(CircleShape).clickable {
+                        haptics.play(HapticToken.TapLight)
+                        search = ""
+                    },
                     contentAlignment = Alignment.Center,
                 ) {
                     Glyph(R.drawable.sym_close, cs.onSurfaceVariant, 12.dp)
@@ -307,7 +307,7 @@ private fun EditTilesTab() {
         free.groupBy { it.group }.forEach { (group, tiles) ->
             if (group.isNotBlank()) Section(group)
             AvailableChips(tiles) { tile ->
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                haptics.play(HapticToken.SwitchOn)
                 if (addToToggles && canToggle && tile.id != "widgets") reg.setToggles(toggleIds + tile.id)
                 else reg.setTools(toolIds + tile.id)
             }
@@ -340,7 +340,7 @@ private fun AvailableChips(tiles: List<TileAction>, onTap: (TileAction) -> Unit)
 private fun EditThemeTab() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalPentasHaptics.current
     val currentId by o.settings.themeIdState
     val handleCfg = rememberHandleConfig(o.settings)
     val activeStyle by o.settings.handleStyleState
@@ -357,7 +357,7 @@ private fun EditThemeTab() {
                             .background(if (selected) cs.primaryContainer else cs.surfaceContainer)
                             .then(if (selected) Modifier.border(1.5.dp, cs.primary, shape) else Modifier)
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                haptics.play(HapticToken.ChipSelect)
                                 o.settings.themeId = theme.id
                             }
                             .padding(horizontal = 8.dp),
@@ -396,7 +396,7 @@ private fun EditThemeTab() {
     Box(
         Modifier.fillMaxWidth().height(34.dp).clip(CircleShape).background(cs.secondaryContainer)
             .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                haptics.play(HapticToken.TapLight)
                 o.state.home()
             },
         contentAlignment = Alignment.Center,
@@ -421,7 +421,7 @@ private fun EditThemeTab() {
                     .background(if (selected) cs.primaryContainer else cs.surfaceContainer)
                     .then(if (selected) Modifier.border(1.5.dp, cs.primary, shape) else Modifier)
                     .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        haptics.play(HapticToken.ChipSelect)
                         o.settings.handleStyle = st.id
                     }
                     .padding(4.dp),
@@ -455,7 +455,7 @@ private fun EditThemeTab() {
 private fun EditColorTab() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalPentasHaptics.current
     val srcKey by o.settings.colorSourceState
     val seedArgb by o.settings.customSeedColorState
     val surfaceKey by o.settings.surfaceModeState
@@ -472,10 +472,7 @@ private fun EditColorTab() {
                 "Theme" to ColorSource.SIGNATURE.key,
             ),
             selected = srcKey,
-            onSelect = {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                o.settings.colorSource = it
-            },
+            onSelect = { o.settings.colorSource = it },
         )
         if (srcKey == ColorSource.CUSTOM.key) {
             PentasColorResolver.presets.chunked(4).forEach { row ->
@@ -492,7 +489,7 @@ private fun EditColorTab() {
                                     else Modifier.border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape),
                                 )
                                 .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    haptics.play(HapticToken.ChipSelect)
                                     o.settings.customSeedColor = preset.argb
                                 },
                             contentAlignment = Alignment.Center,
@@ -532,10 +529,7 @@ private fun EditColorTab() {
                 "Glass" to SurfaceMode.GLASS.key,
             ),
             selected = surfaceKey,
-            onSelect = {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                o.settings.surfaceMode = it
-            },
+            onSelect = { o.settings.surfaceMode = it },
         )
         SettingRow("Panel opacity", value = "$alphaPct%")
         Slider(
@@ -553,6 +547,7 @@ private fun EditColorTab() {
 fun AppsPage() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val pin by o.state.appsPin
     var all by remember { mutableStateOf(emptyList<AppRef>()) }
     var query by remember { mutableStateOf("") }
@@ -591,6 +586,7 @@ fun AppsPage() {
                 var iconBounds by remember(app.packageName) { mutableStateOf<android.graphics.Rect?>(null) }
                 Row(
                     Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).clickable {
+                        haptics.play(HapticToken.SuccessCelebration)
                         if (pin) o.shortcuts.pin(o.session.mode, app.packageName) else openInWindow(app.packageName, iconBounds)
                         o.state.home()
                     }.padding(horizontal = 8.dp),

@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -181,13 +182,28 @@ fun RoundButton(
     onLongClick: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val radius by animateDpAsState(if (pressed) size / 4 else size / 2, Kit.fast(), label = "r")
     val bg by animateColorAsState(if (active) cs.primary else cs.surfaceContainerHigh, label = "bg")
     Box(
         modifier.size(size).clip(RoundedCornerShape(radius)).background(bg)
-            .combinedClickable(src, null, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+            .combinedClickable(
+                src,
+                null,
+                role = Role.Button,
+                onLongClick = onLongClick?.let { cb ->
+                    {
+                        haptics.play(HapticToken.ThumbGrab)
+                        cb()
+                    }
+                },
+                onClick = {
+                    haptics.play(HapticToken.TapLight)
+                    onClick()
+                },
+            )
             .semantics { contentDescription = desc },
         contentAlignment = Alignment.Center,
     ) { Glyph(icon, if (active) cs.onPrimary else cs.onSurface, size * 0.5f) }
@@ -206,6 +222,7 @@ fun SplitActionButton(
     height: Dp = 42.dp,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val src1 = remember { MutableInteractionSource() }
     val src2 = remember { MutableInteractionSource() }
     val p1 by src1.collectIsPressedAsState()
@@ -217,7 +234,10 @@ fun SplitActionButton(
         Row(
             Modifier.fillMaxHeight().clip(RoundedCornerShape(outer, inner1, inner1, outer))
                 .background(cs.primary)
-                .clickable(src1, null, role = Role.Button, onClick = onPrimary)
+                .clickable(src1, null, role = Role.Button) {
+                    haptics.play(HapticToken.SuccessCelebration)
+                    onPrimary()
+                }
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -228,7 +248,10 @@ fun SplitActionButton(
         Box(
             Modifier.size(height).clip(RoundedCornerShape(inner2, outer, outer, inner2))
                 .background(cs.surfaceContainerHigh)
-                .clickable(src2, null, role = Role.Button, onClick = onSecondary)
+                .clickable(src2, null, role = Role.Button) {
+                    haptics.play(HapticToken.TapLight)
+                    onSecondary()
+                }
                 .semantics { contentDescription = secondaryDesc },
             contentAlignment = Alignment.Center,
         ) {
@@ -286,6 +309,7 @@ fun <T> Segmented(
     height: Dp = Kit.Control,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     Row(modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEachIndexed { i, (text, value) ->
             val on = value == selected
@@ -296,7 +320,10 @@ fun <T> Segmented(
             )
             Box(
                 Modifier.weight(1f).fillMaxHeight().clip(shape).background(bg)
-                    .clickable(enabled = ok && !on, role = Role.RadioButton) { onSelect(value) },
+                    .clickable(enabled = ok && !on, role = Role.RadioButton) {
+                        haptics.play(HapticToken.ChipSelect)
+                        onSelect(value)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -318,12 +345,17 @@ fun <T> Segmented(
 @Composable
 fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val x by animateDpAsState(if (checked) 18.dp else 4.dp, Kit.fast(), label = "tx")
     val d by animateDpAsState(if (checked) 16.dp else 12.dp, Kit.fast(), label = "td")
     val track by animateColorAsState(if (checked) cs.primary else cs.surfaceContainerHighest, label = "tt")
     Box(
         Modifier.size(40.dp, 24.dp).clip(CircleShape).background(track)
-            .clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) },
+            .clickable(enabled = enabled, role = Role.Switch) {
+                val next = !checked
+                haptics.play(if (next) HapticToken.SwitchOn else HapticToken.SwitchOff)
+                onChange(next)
+            },
     ) {
         Box(
             Modifier.offset(x = x, y = (24.dp - d) / 2).size(d).clip(CircleShape)
@@ -336,6 +368,7 @@ fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = tru
 @Composable
 fun HelpButton(active: Boolean, onClick: () -> Unit, desc: String = "Preview") {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val bg by animateColorAsState(if (active) cs.primary else Color.Transparent, label = "hbg")
     val fg by animateColorAsState(
         if (active) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.62f),
@@ -351,7 +384,10 @@ fun HelpButton(active: Boolean, onClick: () -> Unit, desc: String = "Preview") {
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, stroke, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) {
+                haptics.play(if (!active) HapticToken.DrawerExpand else HapticToken.PanelDismiss)
+                onClick()
+            }
             .semantics { contentDescription = desc },
         contentAlignment = Alignment.Center,
     ) {
@@ -413,19 +449,42 @@ fun Slider(
     marker: Float? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val change by rememberUpdatedState(onChange)
     val commit by rememberUpdatedState(onCommit)
     var drag by remember { mutableFloatStateOf(Float.NaN) }
+    var lastBucket by remember { mutableIntStateOf(-1) }
+    val span = (range.endInclusive - range.start).coerceAtLeast(1e-6f)
+    val maxBucket = if (steps > 0) steps + 1 else 20
+
     fun snap(f: Float): Float {
-        val v = range.start + f.coerceIn(0f, 1f) * (range.endInclusive - range.start)
+        val v = range.start + f.coerceIn(0f, 1f) * span
         if (steps <= 0) return v
-        val step = (range.endInclusive - range.start) / (steps + 1)
+        val step = span / (steps + 1)
         return range.start + ((v - range.start) / step).roundToInt() * step
     }
+
+    fun bucketFor(snapped: Float): Int {
+        val norm = ((snapped - range.start) / span).coerceIn(0f, 1f)
+        return (norm * maxBucket).roundToInt()
+    }
+
     BoxWithConstraints(
         modifier.fillMaxWidth().height(height)
             .pointerInput(range, steps) {
-                detectTapGestures { o -> val v = snap(o.x / size.width); change(v); commit(v) }
+                detectTapGestures { o ->
+                    val rawF = (o.x / size.width).coerceIn(0f, 1f)
+                    val v = snap(rawF)
+                    val normF = ((v - range.start) / span).coerceIn(0f, 1f)
+                    val b = bucketFor(v)
+                    if (b == 0 || b == maxBucket) {
+                        haptics.play(HapticToken.BoundaryLimit)
+                    } else {
+                        haptics.play(HapticToken.SliderStep(normF))
+                    }
+                    change(v)
+                    commit(v)
+                }
             }
             .pointerInput(range, steps) {
                 var moved = false
@@ -433,24 +492,39 @@ fun Slider(
                     onDragStart = { o ->
                         if (size.width <= 0) return@detectHorizontalDragGestures
                         drag = (o.x / size.width).coerceIn(0f, 1f)
+                        lastBucket = bucketFor(snap(drag))
                         moved = false
+                        haptics.play(HapticToken.ThumbGrab)
                     },
                     onDragEnd = {
                         if (moved && !drag.isNaN()) commit(snap(drag))
                         drag = Float.NaN
+                        lastBucket = -1
                         moved = false
                     },
-                    onDragCancel = { drag = Float.NaN; moved = false },
+                    onDragCancel = { drag = Float.NaN; lastBucket = -1; moved = false },
                 ) { c, dragAmount ->
                     if (size.width <= 0 || drag.isNaN()) return@detectHorizontalDragGestures
                     moved = true
                     drag = (drag + dragAmount / size.width).coerceIn(0f, 1f)
-                    change(snap(drag))
+                    val snapped = snap(drag)
+                    val b = bucketFor(snapped)
+                    if (b != lastBucket) {
+                        lastBucket = b
+                        val normF = ((snapped - range.start) / span).coerceIn(0f, 1f)
+                        val hitMarker = marker != null && abs(snapped - marker) <= (span / (maxBucket * 2f))
+                        when {
+                            b == 0 || b == maxBucket -> haptics.play(HapticToken.BoundaryLimit)
+                            hitMarker -> haptics.play(HapticToken.EdgeSnap)
+                            else -> haptics.play(HapticToken.SliderStep(normF))
+                        }
+                    }
+                    change(snapped)
                     c.consume()
                 }
             },
     ) {
-        val f = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+        val f = ((value - range.start) / span).coerceIn(0f, 1f)
         val w = maxWidth
         val track = height * 2 / 3
         val handleX = (w - 3.dp) * f
@@ -471,7 +545,7 @@ fun Slider(
                 .clip(RoundedCornerShape(3.dp, r, r, 3.dp)).background(cs.surfaceContainerHighest),
         )
         marker?.let { m ->
-            val mf = ((m - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+            val mf = ((m - range.start) / span).coerceIn(0f, 1f)
             Box(
                 Modifier.offset(x = (w - 4.dp) * mf, y = height / 2 - 2.dp).size(4.dp)
                     .clip(CircleShape).background(cs.tertiary)
@@ -493,6 +567,7 @@ fun RangeSlider(
     height: Dp = 24.dp,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val change by rememberUpdatedState(onChange)
     val commit by rememberUpdatedState(onCommit)
     val lo by rememberUpdatedState(low)
@@ -500,6 +575,8 @@ fun RangeSlider(
     val last = (count - 1).coerceAtLeast(1)
     var dragLow by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(Float.NaN) }
+    var prevA by remember { mutableIntStateOf(low) }
+    var prevB by remember { mutableIntStateOf(high) }
     fun index(f: Float) = (f.coerceIn(0f, 1f) * last).roundToInt()
     fun move(i: Int): Pair<Int, Int> = if (dragLow) i.coerceAtMost(hi) to hi else lo to i.coerceAtLeast(lo)
     fun pickLow(f: Float): Boolean {
@@ -510,9 +587,17 @@ fun RangeSlider(
         modifier.fillMaxWidth().height(height)
             .pointerInput(count) {
                 detectTapGestures { o ->
-                    val f = o.x / size.width
+                    val f = (o.x / size.width).coerceIn(0f, 1f)
                     dragLow = pickLow(f)
-                    val (a, b) = move(index(f)); change(a, b); commit(a, b)
+                    val (a, b) = move(index(f))
+                    val activeIdx = if (dragLow) a else b
+                    if (activeIdx == 0 || activeIdx == last) {
+                        haptics.play(HapticToken.BoundaryLimit)
+                    } else {
+                        haptics.play(HapticToken.SliderStep(activeIdx.toFloat() / last))
+                    }
+                    change(a, b)
+                    commit(a, b)
                 }
             }
             .pointerInput(count) {
@@ -522,7 +607,10 @@ fun RangeSlider(
                         if (size.width <= 0) return@detectHorizontalDragGestures
                         drag = (o.x / size.width).coerceIn(0f, 1f)
                         dragLow = pickLow(drag)
+                        prevA = lo
+                        prevB = hi
                         moved = false
+                        haptics.play(HapticToken.ThumbGrab)
                     },
                     onDragEnd = {
                         if (moved && !drag.isNaN()) {
@@ -538,6 +626,16 @@ fun RangeSlider(
                     moved = true
                     drag = (drag + dragAmount / size.width).coerceIn(0f, 1f)
                     val (a, b) = move(index(drag))
+                    if (a != prevA || b != prevB) {
+                        prevA = a
+                        prevB = b
+                        val activeIdx = if (dragLow) a else b
+                        when {
+                            activeIdx == 0 || activeIdx == last || a == b -> haptics.play(HapticToken.BoundaryLimit)
+                            marker != null && activeIdx == marker -> haptics.play(HapticToken.EdgeSnap)
+                            else -> haptics.play(HapticToken.SliderStep(activeIdx.toFloat() / last))
+                        }
+                    }
                     change(a, b)
                     c.consume()
                 }
@@ -607,10 +705,20 @@ fun ListItem(
     onClick: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     Row(
         modifier.fillMaxWidth().clip(shape)
             .background(if (selected) cs.secondaryContainer else cs.surfaceContainer)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable {
+                        haptics.play(HapticToken.TapLight)
+                        onClick()
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.overlay.theme.vivo
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -378,13 +381,33 @@ private fun VivoPerformancePanel(
                 Modifier
                     .fillMaxWidth()
                     .height(22.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset -> onBrightness(o, offset.x / size.width) }
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures { change, _ ->
-                            change.consume()
-                            onBrightness(o, change.position.x / size.width)
+                    .let { mod ->
+                        val pentasHaptics = LocalPentasHaptics.current
+                        mod.pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                if (size.width > 0) {
+                                    val f = (offset.x / size.width).coerceIn(0f, 1f)
+                                    pentasHaptics.play(HapticToken.SliderStep(f))
+                                    onBrightness(o, f)
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            var lastBucket = -1
+                            detectHorizontalDragGestures(
+                                onDragStart = { pentasHaptics.play(HapticToken.ThumbGrab) },
+                            ) { change, _ ->
+                                change.consume()
+                                if (size.width > 0) {
+                                    val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                                    val b = (f * 20f).roundToInt()
+                                    if (b != lastBucket) {
+                                        lastBucket = b
+                                        pentasHaptics.play(if (b == 0 || b == 20) HapticToken.BoundaryLimit else HapticToken.SliderStep(f))
+                                    }
+                                    onBrightness(o, f)
+                                }
+                            }
                         }
                     },
                 contentAlignment = Alignment.CenterStart,

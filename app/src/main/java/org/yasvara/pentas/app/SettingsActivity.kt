@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.app
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import org.yasvara.pentas.ui.kit.Sym
 
 import android.content.Context
@@ -354,10 +357,18 @@ private fun BentoCard(
         spring(dampingRatio = 0.6f, stiffness = 800f), label = "radius")
     val scale by animateFloatAsState(if (pressed) 0.985f else 1f,
         spring(dampingRatio = 0.6f, stiffness = 800f), label = "scale")
+    val haptics = LocalPentasHaptics.current
     Box(
         modifier.scale(scale).clip(RoundedCornerShape(radius)).background(container)
-            .clickable(interactionSource = source, indication = null, role = Role.Button,
-                onClick = onClick)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptics.play(HapticToken.TapLight)
+                    onClick()
+                },
+            )
             .padding(20.dp)
     ) { content() }
 }
@@ -533,9 +544,11 @@ private fun ChargingCard(
                         androidx.compose.ui.geometry.Size(w * 0.11f, h * 0.56f),
                         androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
                 }
+                val haptics = LocalPentasHaptics.current
                 Switch(
                     checked = bypass,
                     onCheckedChange = { on ->
+                        haptics.play(if (on) HapticToken.SwitchOn else HapticToken.SwitchOff)
                         val next = if (on) ThermalNodes.BYPASS_MODE_FORCE else ThermalNodes.BYPASS_MODE_OFF
                         bypassMode = next
                         Settings.System.putIntForUser(
@@ -577,8 +590,12 @@ private fun RowShell(
 ) {
     val base = Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(position.shape())
         .background(MaterialTheme.colorScheme.surfaceContainer)
+    val haptics = LocalPentasHaptics.current
     Box(
-        (if (onClick != null) base.clickable(onClick = onClick) else base)
+        (if (onClick != null) base.clickable {
+            haptics.play(HapticToken.TapLight)
+            onClick()
+        } else base)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) { content() }
@@ -619,9 +636,13 @@ private fun SwitchRow(
     val checked by remember { obs.booleanState(key, default) }
     RowShell(position, onClick = { obs.setBoolean(key, default, !checked) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val haptics = LocalPentasHaptics.current
             Titles(title, subtitle, Modifier.weight(1f))
             Spacer(Modifier.width(16.dp))
-            Switch(checked = checked, onCheckedChange = { obs.setBoolean(key, default, it) })
+            Switch(checked = checked, onCheckedChange = {
+                haptics.play(if (it) HapticToken.SwitchOn else HapticToken.SwitchOff)
+                obs.setBoolean(key, default, it)
+            })
         }
     }
 }
@@ -655,7 +676,13 @@ private fun SegmentRow(
                     Box(
                         Modifier.weight(1f).height(40.dp).clip(shape)
                             .background(if (selected) cs.primary else cs.surfaceContainerHighest)
-                            .clickable(role = Role.RadioButton) { obs.setString(key, default, v) },
+                            .let { mod ->
+                                val haptics = LocalPentasHaptics.current
+                                mod.clickable(role = Role.RadioButton) {
+                                    haptics.play(HapticToken.ChipSelect)
+                                    obs.setString(key, default, v)
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium,

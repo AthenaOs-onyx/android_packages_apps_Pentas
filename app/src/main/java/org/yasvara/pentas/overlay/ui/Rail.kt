@@ -53,6 +53,8 @@ import org.yasvara.pentas.overlay.theme.themePanelAlpha
 import org.yasvara.pentas.overlay.dock.openInWindow
 import org.yasvara.pentas.overlay.dock.screenBoundsOf
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.RoundButton
 import org.yasvara.pentas.ui.kit.floatingReorderItem
 import org.yasvara.pentas.ui.kit.label
@@ -73,6 +75,7 @@ internal fun clock(ms: Long): String {
 fun Rail(close: () -> Unit) {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) { while (true) { now = android.os.SystemClock.elapsedRealtime(); delay(1000) } }
     val recording by o.state.recording
@@ -92,7 +95,18 @@ fun Rail(close: () -> Unit) {
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(
                 when { paused -> cs.tertiaryContainer; recording -> cs.errorContainer; else -> cs.surfaceContainerHigh },
-            ).combinedClickable(onLongClick = { o.state.open(Page.RECORD) }, onClick = { o.record.tap() }),
+            ).combinedClickable(
+                onLongClick = {
+                    haptics.play(HapticToken.ThumbGrab)
+                    o.state.open(Page.RECORD)
+                },
+                onClick = {
+                    haptics.play(
+                        if (recording && !paused) HapticToken.SwitchOff else HapticToken.SuccessCelebration
+                    )
+                    o.record.tap()
+                },
+            ),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -119,11 +133,15 @@ fun Rail(close: () -> Unit) {
 private fun Ping() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val net by o.network.snapshot.collectAsState()
     val ms = net.rttMs
     val bars = when { ms <= 0 -> 0; ms < 60 -> 3; ms < 120 -> 2; else -> 1 }
     Column(
-        Modifier.clip(RoundedCornerShape(8.dp)).clickable { o.state.open(Page.PING) }.padding(2.dp),
+        Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+            haptics.play(HapticToken.TapLight)
+            o.state.open(Page.PING)
+        }.padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
@@ -142,6 +160,7 @@ private fun Ping() {
 private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val mode = o.session.mode
     var apps by remember { mutableStateOf(emptyList<AppRef>()) }
     var rev by remember { mutableLongStateOf(0) }
@@ -164,6 +183,9 @@ private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
                 var iconBounds by remember(app.packageName) { mutableStateOf<android.graphics.Rect?>(null) }
                 val floating = reorder.draggingId == app.packageName && reorder.lifted
                 val pullingOut = floating && abs(reorder.dragX) >= unpinThresholdPx
+                LaunchedEffect(pullingOut) {
+                    if (pullingOut) haptics.play(HapticToken.BoundaryLimit)
+                }
                 Box(
                     Modifier
                         .size(40.dp)
@@ -191,7 +213,11 @@ private fun ShortcutColumn(modifier: Modifier, close: () -> Unit) {
                                 else -> Modifier
                             }
                         )
-                        .clickable { openInWindow(app.packageName, iconBounds); close() },
+                        .clickable {
+                            haptics.play(HapticToken.TapLight)
+                            openInWindow(app.packageName, iconBounds)
+                            close()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     bmp?.let { Image(it, app.label, Modifier.size(40.dp)) }

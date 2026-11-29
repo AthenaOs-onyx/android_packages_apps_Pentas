@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.thermal.custom
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.ui.res.vectorResource
 
 import org.yasvara.pentas.ui.kit.Sym
@@ -140,8 +143,15 @@ private fun EditorRoot(
     // Persist helpers: only a *saved* profile has a stable array index the
     // caller can select, so "Test now" (apply-only) deliberately does NOT
     // notify — auto-selecting an unsaved profile would point at nothing.
-    fun saveOnly() { if (vm.save()) onPersisted(vm.profileId) }
-    fun saveApply() { if (vm.saveAndApply()) onPersisted(vm.profileId) }
+    val haptics = LocalPentasHaptics.current
+    fun saveOnly() {
+        haptics.play(HapticToken.SuccessCelebration)
+        if (vm.save()) onPersisted(vm.profileId)
+    }
+    fun saveApply() {
+        haptics.play(HapticToken.SuccessCelebration)
+        if (vm.saveAndApply()) onPersisted(vm.profileId)
+    }
 
     // Show status messages from the ViewModel via snackbar.
     LaunchedEffect(vm.statusMessage) {
@@ -169,7 +179,10 @@ private fun EditorRoot(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { vm.applyNow() }) {
+                    IconButton(onClick = {
+                        haptics.play(HapticToken.SuccessCelebration)
+                        vm.applyNow()
+                    }) {
                         Icon(Sym.PlayArrow, contentDescription = "Test apply")
                     }
                     IconButton(onClick = { saveOnly() }) {
@@ -190,7 +203,10 @@ private fun EditorRoot(
                 tabs.forEachIndexed { i, label ->
                     SegmentedButton(
                         selected = vm.activeTab == i,
-                        onClick = { vm.activeTab = i },
+                        onClick = {
+                            haptics.play(HapticToken.ChipSelect)
+                            vm.activeTab = i
+                        },
                         shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
                     ) { Text(label, fontSize = 12.sp) }
                 }

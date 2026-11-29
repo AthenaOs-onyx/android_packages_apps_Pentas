@@ -57,6 +57,8 @@ import org.yasvara.pentas.kelir.KelirStack
 import org.yasvara.pentas.kelir.KelirStatus
 import org.yasvara.pentas.lapis.LapisStatus
 import org.yasvara.pentas.ui.kit.Block
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.Kit
 import org.yasvara.pentas.ui.kit.SettingRow
 import org.yasvara.pentas.ui.kit.SwitchRow
@@ -299,12 +301,21 @@ private fun SlotRow(
             val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainerHigh, label = "slot")
             val fg = if (on) cs.onPrimary else cs.onSurface
             val stack = slots.slots.getOrNull(id)
+            val haptics = LocalPentasHaptics.current
             Column(
                 Modifier.weight(1f).fillMaxHeight().clip(segmentShape(i, ids.size, on, density.slot / 2.6f)).background(bg)
                     .combinedClickable(
                         role = Role.RadioButton,
-                        onLongClick = if (id != KelirSlots.OFF) ({ onMenu(id) }) else null,
-                        onClick = { if (!on) onSelect(id) },
+                        onLongClick = if (id != KelirSlots.OFF) ({
+                            haptics.play(HapticToken.ThumbGrab)
+                            onMenu(id)
+                        }) else null,
+                        onClick = {
+                            if (!on) {
+                                haptics.play(HapticToken.ChipSelect)
+                                onSelect(id)
+                            }
+                        },
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -342,11 +353,15 @@ private fun SlotMenu(slots: KelirSlots, slot: Int, onDuplicate: (Int) -> Unit, o
 @Composable
 internal fun Chip(text: String, warn: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     Text(
         text,
         Modifier.height(28.dp).clip(CircleShape)
             .background(if (warn) cs.errorContainer else cs.surfaceContainerHighest)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+            .clickable {
+                haptics.play(if (warn) HapticToken.WarningAlert else HapticToken.ChipSelect)
+                onClick()
+            }.padding(horizontal = 10.dp, vertical = 6.dp),
         style = label(11.5.sp, 550), color = if (warn) cs.onErrorContainer else cs.onSurface, maxLines = 1,
     )
 }
@@ -356,9 +371,13 @@ private fun RestartRow(onRestart: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Block(padding = 10.dp) {
         SettingRow("Applies after restart", tag = { RestartTag() }) {
+            val haptics = LocalPentasHaptics.current
             Text(
                 "Restart game",
-                Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onRestart)
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable {
+                    haptics.play(HapticToken.WarningAlert)
+                    onRestart()
+                }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 style = label(12.sp, 600), color = cs.primary,
             )
@@ -431,9 +450,13 @@ private fun CostBlock(s: KelirStatus, kelir: Kelir, underHud: Boolean) {
 @Composable
 private fun PillButton(title: String, hint: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     Row(
         modifier.height(40.dp).clip(CircleShape).background(cs.surfaceContainerHigh)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+            .clickable {
+                haptics.play(HapticToken.TapLight)
+                onClick()
+            }.padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -446,9 +469,13 @@ private fun PillButton(title: String, hint: String, modifier: Modifier = Modifie
 private fun AddButton(stack: KelirStack, density: KelirDensity, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val full = stack.nodes.size >= KelirStack.MAX_NODES
+    val haptics = LocalPentasHaptics.current
     Row(
         Modifier.fillMaxWidth().height(if (density === KelirDensity.Comfortable) 48.dp else 40.dp).clip(CircleShape)
-            .background(cs.primaryContainer).clickable(enabled = !full, onClick = onClick),
+            .background(cs.primaryContainer).clickable(enabled = !full) {
+                haptics.play(HapticToken.DrawerExpand)
+                onClick()
+            },
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

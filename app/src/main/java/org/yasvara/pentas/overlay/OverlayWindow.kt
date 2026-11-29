@@ -16,10 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import org.yasvara.pentas.data.AppSettings
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+import org.yasvara.pentas.ui.kit.rememberPentasHaptics
 import org.yasvara.pentas.ui.theme.PentasColorResolver
 import org.yasvara.pentas.ui.theme.sansTypography
 import org.yasvara.rekam.controls.OverlayOwner
@@ -38,13 +41,18 @@ fun overlayView(
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
         setContent {
             val resolved = settings ?: remember(context) { AppSettings(context.applicationContext) }
+            val haptics = rememberPentasHaptics()
             val scheme = PentasColorResolver.resolveFromSettings(
                 context = context,
                 settings = resolved,
                 darkTheme = true,
                 forOverlay = true,
             )
-            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner) {
+            CompositionLocalProvider(
+                LocalOnBackPressedDispatcherOwner provides owner,
+                LocalPentasHaptics provides haptics,
+                LocalHapticFeedback provides haptics,
+            ) {
                 MaterialExpressiveTheme(
                     colorScheme = scheme,
                     motionScheme = MotionScheme.expressive(),

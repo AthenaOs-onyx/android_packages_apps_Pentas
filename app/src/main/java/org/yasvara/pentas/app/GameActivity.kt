@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.app
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -174,9 +177,13 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
                         style = label(13.sp, 600), color = cs.primary)
                 }
             }
+            val haptics = LocalPentasHaptics.current
             Text(
                 "Play", Modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(cs.primary)
-                    .clickable { pm.getLaunchIntentForPackage(pkg)?.let(ctx::startActivity) }
+                    .clickable {
+                        haptics.play(HapticToken.SuccessCelebration)
+                        pm.getLaunchIntentForPackage(pkg)?.let(ctx::startActivity)
+                    }
                     .padding(top = 13.dp),
                 style = label(16.sp, 600), color = cs.onPrimary, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
@@ -203,10 +210,14 @@ private fun Overview(pkg: String, deps: GameDeps, onOpen: (Part) -> Unit, finish
         if (listed) Text(
             "Remove from games",
             Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.errorContainer)
-                .clickable {
-                    deps.appLists().setKind(pkg, AppKind.NONE)
-                    perApp.removeAllForPackage(pkg)
-                    finish()
+                .let { mod ->
+                    val haptics = LocalPentasHaptics.current
+                    mod.clickable {
+                        haptics.play(HapticToken.WarningAlert)
+                        deps.appLists().setKind(pkg, AppKind.NONE)
+                        perApp.removeAllForPackage(pkg)
+                        finish()
+                    }
                 }
                 .padding(16.dp),
             style = label(14.sp, 600), color = cs.onErrorContainer,

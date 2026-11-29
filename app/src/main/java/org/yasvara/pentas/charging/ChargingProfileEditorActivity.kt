@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.charging
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -109,10 +112,17 @@ class ChargingProfileEditorActivity : Hilt_ChargingProfileEditorActivity() {
                         IconButton(onClick = onBack) { Icon(Sym.ArrowBack, "Back") }
                     },
                     actions = {
-                        IconButton(onClick = { vm.applyNow() }) {
+                        val haptics = LocalPentasHaptics.current
+                        IconButton(onClick = {
+                            haptics.play(HapticToken.SuccessCelebration)
+                            vm.applyNow()
+                        }) {
                             Icon(Sym.Bolt, "Test apply")
                         }
-                        IconButton(onClick = { if (vm.save()) onBack() }) {
+                        IconButton(onClick = {
+                            haptics.play(HapticToken.SuccessCelebration)
+                            if (vm.save()) onBack()
+                        }) {
                             Icon(Sym.Check, "Save")
                         }
                     },
@@ -573,8 +583,12 @@ class ChargingProfileEditorActivity : Hilt_ChargingProfileEditorActivity() {
             colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerHigh),
         ) {
             Column(Modifier.padding(12.dp)) {
+                val haptics = LocalPentasHaptics.current
                 Row(
-                    Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                    Modifier.fillMaxWidth().clickable {
+                        haptics.play(if (!expanded) HapticToken.DrawerExpand else HapticToken.PanelDismiss)
+                        expanded = !expanded
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(

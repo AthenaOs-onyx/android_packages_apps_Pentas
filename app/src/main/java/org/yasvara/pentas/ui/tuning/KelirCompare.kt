@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.ui.tuning
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import android.graphics.Rect
 import android.graphics.Region
 import androidx.compose.animation.AnimatedVisibility
@@ -41,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -94,6 +98,8 @@ fun KelirCompare(pkg: String, onBack: () -> Unit, onDone: () -> Unit) {
     val kelir = tuning.kelir()
     val luwes = tuning.luwes()
     val haptic = LocalHapticFeedback.current
+    val pentasHaptics = LocalPentasHaptics.current
+    var lastSplitBucket by remember { mutableIntStateOf(10) }
 
     val initialSlots = remember(pkg) { kelir.slots(pkg) }
     var slots by remember(pkg) { mutableStateOf(initialSlots) }
@@ -486,10 +492,14 @@ private fun Side(text: String, modifier: Modifier) {
 @Composable
 private fun Action(text: String, primary: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     Text(
         text,
         Modifier.height(40.dp).clip(CircleShape).background(if (primary) cs.primary else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 10.dp),
+            .clickable {
+                haptics.play(if (primary) HapticToken.SuccessCelebration else HapticToken.PanelDismiss)
+                onClick()
+            }.padding(horizontal = 22.dp, vertical = 10.dp),
         style = label(14.sp, 600), color = if (primary) cs.onPrimary else cs.onSurface,
     )
 }

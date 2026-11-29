@@ -29,6 +29,8 @@ import org.yasvara.pentas.luwes.LuwesSettings.Engine
 import org.yasvara.pentas.luwes.LuwesSettings.Mode
 import org.yasvara.pentas.luwes.LuwesStatus
 import org.yasvara.pentas.ui.kit.Block
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.Section
 import org.yasvara.pentas.ui.kit.Segmented
 import org.yasvara.pentas.ui.kit.SettingRow
@@ -129,10 +131,15 @@ fun LuwesEditor(pkg: String) {
         }
         status?.let { Text(it, style = label(11.sp), color = cs.onSurfaceVariant) }
         if (restart) SettingRow("Applies after restart") {
+            val haptics = LocalPentasHaptics.current
             Text(
                 "Restart game",
                 Modifier.clip(RoundedCornerShape(12.dp))
-                    .clickable { luwes.restart(pkg); restart = false }
+                    .clickable {
+                        haptics.play(HapticToken.WarningAlert)
+                        luwes.restart(pkg)
+                        restart = false
+                    }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 style = label(12.sp, 600), color = cs.primary,
             )

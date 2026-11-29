@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.settings.diagnostics
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import org.yasvara.pentas.ui.kit.Sym
 import org.yasvara.pentas.ui.kit.SymId
 import androidx.compose.ui.res.vectorResource
@@ -169,7 +172,11 @@ private fun DiagnosticsScreen(onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = onCopy, enabled = report != null) {
+                    val haptics = LocalPentasHaptics.current
+                    IconButton(onClick = {
+                        haptics.play(HapticToken.SuccessCelebration)
+                        onCopy()
+                    }, enabled = report != null) {
                         Icon(
                             imageVector = Sym.ContentCopy,
                             contentDescription = "Copy report",

@@ -47,13 +47,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +71,10 @@ import org.yasvara.pentas.overlay.ui.Rail
 import org.yasvara.pentas.session.SidebarMode
 import org.yasvara.pentas.thermal.ThermalNodes
 import org.yasvara.pentas.thermal.ThermalProfiles
+import org.yasvara.pentas.ui.kit.HapticToken
 import org.yasvara.pentas.ui.kit.Kit
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+import org.yasvara.pentas.ui.kit.PentasHaptics
 import org.yasvara.pentas.ui.tuning.KelirCompare
 import org.yasvara.pentas.ui.tuning.LocalTunerPreview
 import org.yasvara.pentas.ui.tuning.TunerPreviewCard
@@ -96,6 +97,7 @@ class Sidebar @Inject constructor(
     private val main = Handler(Looper.getMainLooper())
     private val state = overlay.state
     private val settings = overlay.settings
+    private val haptics = PentasHaptics.get(context)
 
     private val handleParams = overlayParams()
     private val panelParams = overlayParams(
@@ -282,7 +284,7 @@ class Sidebar @Inject constructor(
 
     @Composable
     private fun Handle() {
-        val haptic = LocalHapticFeedback.current
+        val pentasHaptics = LocalPentasHaptics.current
         val density = LocalDensity.current
         val left by onLeft
         val isIdle by idle
@@ -314,6 +316,7 @@ class Sidebar @Inject constructor(
                         var totalY = 0f
                         var isFloating = false
                         var handled = false
+                        var tensionStage = 0
                         handlePressed.value = true
                         scheduleIdle()
 
@@ -324,11 +327,11 @@ class Sidebar @Inject constructor(
                                 handlePressed.value = false
                                 when {
                                     isFloating -> snapToNearestEdge {
-                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                        if (config.hapticsEnabled) pentasHaptics.play(HapticToken.EdgeSnap)
                                         scheduleIdle()
                                     }
                                     !handled && abs(totalX) < tapSlopPx && abs(totalY) < tapSlopPx -> {
-                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (config.hapticsEnabled) pentasHaptics.play(HapticToken.HandlePullOpen)
                                         showPanel()
                                     }
                                     else -> scheduleIdle()
@@ -344,11 +347,21 @@ class Sidebar @Inject constructor(
                                 val heldMs = change.uptimeMillis - downTime
 
                                 if (!isFloating && !handled) {
+                                    // Progressive elastic slingshot tension ticks before opening panel
+                                    if (config.hapticsEnabled && abs(totalY) < openSwipePx) {
+                                        if (tensionStage < 1 && inward >= openSwipePx * 0.42f) {
+                                            tensionStage = 1
+                                            pentasHaptics.play(HapticToken.SliderStep(0.35f))
+                                        } else if (tensionStage < 2 && inward >= openSwipePx * 0.78f) {
+                                            tensionStage = 2
+                                            pentasHaptics.play(HapticToken.SliderStep(0.75f))
+                                        }
+                                    }
                                     // Quick deliberate inward swipe opens the panel effortlessly.
                                     if (inward >= openSwipePx && abs(totalY) < openSwipePx && heldMs < 240L) {
                                         handled = true
                                         handlePressed.value = false
-                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (config.hapticsEnabled) pentasHaptics.play(HapticToken.HandlePullOpen)
                                         showPanel()
                                         continue
                                     }
@@ -358,7 +371,7 @@ class Sidebar @Inject constructor(
                                         if (act != HandleQuickAction.NONE) {
                                             handled = true
                                             handlePressed.value = false
-                                            if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            if (config.hapticsEnabled) pentasHaptics.play(HapticToken.SuccessCelebration)
                                             runQuickAction(act)
                                             continue
                                         }
@@ -367,7 +380,7 @@ class Sidebar @Inject constructor(
                                     if (abs(totalY) >= floatTriggerPx || (heldMs >= 220L && abs(totalX) + abs(totalY) >= tapSlopPx)) {
                                         isFloating = true
                                         beginFloating()
-                                        if (config.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (config.hapticsEnabled) pentasHaptics.play(HapticToken.ThumbGrab)
                                     }
                                 }
 
@@ -456,6 +469,9 @@ class Sidebar @Inject constructor(
     /** Animates the panel out; the delayed removal covers a frame clock that never ticks. */
     fun close() {
         if (panel == null) return
+        if (!closing.value && settings.handleHaptics) {
+            haptics.play(HapticToken.PanelDismiss)
+        }
         closing.value = true
         main.removeCallbacks(forceRemove)
         main.postDelayed(forceRemove, CLOSE_TIMEOUT_MS)

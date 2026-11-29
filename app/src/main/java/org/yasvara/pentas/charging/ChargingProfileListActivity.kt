@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.charging
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -635,14 +638,21 @@ class ChargingProfileListActivity : Hilt_ChargingProfileListActivity() {
                         }
                     }
                 }
-                IconButton(onClick = onActivate, modifier = Modifier.size(38.dp)) {
+                val haptics = LocalPentasHaptics.current
+                IconButton(onClick = {
+                    haptics.play(HapticToken.SuccessCelebration)
+                    onActivate()
+                }, modifier = Modifier.size(38.dp)) {
                     Icon(
                         if (isActive) Sym.CheckCircle else Sym.Bolt,
                         contentDescription = "Activate",
                         tint = if (isActive) cs.primary else cs.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = {
+                    haptics.play(HapticToken.WarningAlert)
+                    onDelete()
+                }, modifier = Modifier.size(38.dp)) {
                     Icon(Sym.Delete, "Delete", tint = cs.error)
                 }
             }

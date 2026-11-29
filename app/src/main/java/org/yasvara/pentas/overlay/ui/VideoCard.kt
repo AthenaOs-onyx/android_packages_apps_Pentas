@@ -52,6 +52,8 @@ import org.yasvara.pentas.kelir.VideoStatus
 import org.yasvara.pentas.overlay.LocalOverlay
 import org.yasvara.pentas.overlay.TunerTab
 import org.yasvara.pentas.ui.kit.Glyph
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
 import org.yasvara.pentas.ui.kit.label
 import org.yasvara.pentas.ui.kit.num
 import org.yasvara.pentas.ui.tuning.KindGlyph
@@ -70,6 +72,7 @@ private const val FULL_RATE = 120
 internal fun VideoCard() {
     val o = LocalOverlay.current
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val pkg = o.pkg ?: return
     val tuning = rememberTuning()
     val kelir = tuning.kelir()
@@ -146,11 +149,13 @@ internal fun VideoCard() {
                     .pointerInput(pkg) {
                         detectTapGestures(onPress = {
                             held = true
+                            haptics.play(HapticToken.ThumbGrab)
                             val kept = currentSettings
                             path.set(pkg, VideoSettings(smoothness = kept.smoothness))
                             kelir.preview(pkg, currentSlots, KelirCodec.View(peek = true))
                             tryAwaitRelease()
                             held = false
+                            haptics.play(HapticToken.TapLight)
                             path.set(pkg, kept)
                             kelir.preview(pkg, currentSlots, KelirCodec.View())
                         })
@@ -190,10 +195,20 @@ private fun RowScope.VideoTile(
     art: @Composable (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = LocalPentasHaptics.current
     val bg by animateColorAsState(if (on) cs.secondaryContainer else cs.surfaceContainer, label = "tilebg")
     Column(
         Modifier.weight(1f).height(72.dp).clip(RoundedCornerShape(14.dp)).background(bg)
-            .combinedClickable(onLongClick = onHold, onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
+            .combinedClickable(
+                onLongClick = {
+                    haptics.play(HapticToken.ThumbGrab)
+                    onHold()
+                },
+                onClick = {
+                    haptics.play(if (!on) HapticToken.SwitchOn else HapticToken.SwitchOff)
+                    onClick()
+                },
+            ).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Box(Modifier.height(16.dp), contentAlignment = Alignment.CenterStart) { art(on) }

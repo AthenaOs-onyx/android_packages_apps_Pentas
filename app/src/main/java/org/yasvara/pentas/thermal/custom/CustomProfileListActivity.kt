@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.thermal.custom
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import org.yasvara.pentas.ui.kit.Sym
 
 import android.content.Context
@@ -368,7 +371,11 @@ private fun ProfileRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onActivate, modifier = Modifier.size(36.dp)) {
+            val haptics = LocalPentasHaptics.current
+            IconButton(onClick = {
+                haptics.play(HapticToken.SuccessCelebration)
+                onActivate()
+            }, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Sym.Bolt,
                     contentDescription = "Set active",
@@ -385,7 +392,10 @@ private fun ProfileRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = {
+                haptics.play(HapticToken.WarningAlert)
+                onDelete()
+            }, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Sym.Delete,
                     contentDescription = "Delete",

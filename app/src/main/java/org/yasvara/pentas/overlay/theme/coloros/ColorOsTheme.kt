@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.overlay.theme.coloros
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -795,15 +798,33 @@ private fun OplusBrightnessPillSlider(
             .clip(RoundedCornerShape(25.dp))
             .background(Color(0x0FFFFFFF))
             .border(0.5.dp, Color(0x0AFFFFFF), RoundedCornerShape(25.dp))
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    if (offset.x > 38.dp.toPx()) onChange((offset.x / size.width).coerceIn(0f, 1f))
+            .let { mod ->
+                val pentasHaptics = LocalPentasHaptics.current
+                mod.pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        if (offset.x > 38.dp.toPx() && size.width > 0) {
+                            val f = (offset.x / size.width).coerceIn(0f, 1f)
+                            pentasHaptics.play(HapticToken.SliderStep(f))
+                            onChange(f)
+                        }
+                    }
                 }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    onChange((change.position.x / size.width).coerceIn(0f, 1f))
+                .pointerInput(Unit) {
+                    var lastBucket = -1
+                    detectHorizontalDragGestures(
+                        onDragStart = { pentasHaptics.play(HapticToken.ThumbGrab) },
+                    ) { change, _ ->
+                        change.consume()
+                        if (size.width > 0) {
+                            val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                            val b = (f * 20f).roundToInt()
+                            if (b != lastBucket) {
+                                lastBucket = b
+                                pentasHaptics.play(if (b == 0 || b == 20) HapticToken.BoundaryLimit else HapticToken.SliderStep(f))
+                            }
+                            onChange(f)
+                        }
+                    }
                 }
             },
         contentAlignment = Alignment.CenterStart,

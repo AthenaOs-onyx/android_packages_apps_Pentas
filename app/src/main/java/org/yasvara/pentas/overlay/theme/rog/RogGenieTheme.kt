@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.overlay.theme.rog
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
@@ -1327,13 +1330,33 @@ private fun RogHexSlider(
     Box(
         modifier
             .rotate(tiltDeg)
-            .pointerInput(Unit) {
-                detectTapGestures { offset -> onChange((offset.x / size.width).coerceIn(0f, 1f)) }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    onChange((change.position.x / size.width).coerceIn(0f, 1f))
+            .let { mod ->
+                val pentasHaptics = LocalPentasHaptics.current
+                mod.pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        if (size.width > 0) {
+                            val f = (offset.x / size.width).coerceIn(0f, 1f)
+                            pentasHaptics.play(HapticToken.SliderStep(f))
+                            onChange(f)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    var lastBucket = -1
+                    detectHorizontalDragGestures(
+                        onDragStart = { pentasHaptics.play(HapticToken.ThumbGrab) },
+                    ) { change, _ ->
+                        change.consume()
+                        if (size.width > 0) {
+                            val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                            val b = (f * 20f).roundToInt()
+                            if (b != lastBucket) {
+                                lastBucket = b
+                                pentasHaptics.play(if (b == 0 || b == 20) HapticToken.BoundaryLimit else HapticToken.SliderStep(f))
+                            }
+                            onChange(f)
+                        }
+                    }
                 }
             },
         contentAlignment = Alignment.CenterStart,
@@ -1375,13 +1398,33 @@ private fun RogVerticalHexSlider(
     Box(
         Modifier
             .size(26.dp, 128.dp)
-            .pointerInput(Unit) {
-                detectTapGestures { offset -> onChange((1f - offset.y / size.height).coerceIn(0f, 1f)) }
-            }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures { change, _ ->
-                    change.consume()
-                    onChange((1f - change.position.y / size.height).coerceIn(0f, 1f))
+            .let { mod ->
+                val pentasHaptics = LocalPentasHaptics.current
+                mod.pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        if (size.height > 0) {
+                            val f = (1f - offset.y / size.height).coerceIn(0f, 1f)
+                            pentasHaptics.play(HapticToken.SliderStep(f))
+                            onChange(f)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    var lastBucket = -1
+                    detectVerticalDragGestures(
+                        onDragStart = { pentasHaptics.play(HapticToken.ThumbGrab) },
+                    ) { change, _ ->
+                        change.consume()
+                        if (size.height > 0) {
+                            val f = (1f - change.position.y / size.height).coerceIn(0f, 1f)
+                            val b = (f * 20f).roundToInt()
+                            if (b != lastBucket) {
+                                lastBucket = b
+                                pentasHaptics.play(if (b == 0 || b == 20) HapticToken.BoundaryLimit else HapticToken.SliderStep(f))
+                            }
+                            onChange(f)
+                        }
+                    }
                 }
             },
         contentAlignment = Alignment.BottomCenter,

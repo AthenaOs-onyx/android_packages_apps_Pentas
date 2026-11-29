@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.ui.tuning
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,9 +75,13 @@ internal fun KelirPresetBrowser(
                 for (i in row) {
                     val on = i == at
                     val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainer, label = "preset")
+                    val haptics = LocalPentasHaptics.current
                     Column(
                         Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(16.dp)).background(bg)
-                            .clickable(role = Role.RadioButton) { pick(i) }
+                            .clickable(role = Role.RadioButton) {
+                                haptics.play(HapticToken.ChipSelect)
+                                pick(i)
+                            }
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -92,12 +99,16 @@ internal fun KelirPresetBrowser(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoundButton(R.drawable.sym_chevron_left, "Previous preset", { pick(if (at < 0) -1 else at - 1) }, size = 40.dp)
+            val haptics = LocalPentasHaptics.current
             val ready = at >= 0
             Text(
                 if (ready) "Keep ${presets[at].name}" else "Keep",
                 Modifier.weight(1f).height(40.dp).clip(CircleShape)
                     .background(if (ready) cs.primary else cs.surfaceContainerHigh)
-                    .clickable(enabled = ready) { onKeep(original.edit(slot, presets[at].stack)) }
+                    .clickable(enabled = ready) {
+                        haptics.play(HapticToken.SuccessCelebration)
+                        onKeep(original.edit(slot, presets[at].stack))
+                    }
                     .padding(top = 11.dp),
                 style = label(13.sp, 600), color = if (ready) cs.onPrimary else cs.outline,
                 textAlign = TextAlign.Center, maxLines = 1,

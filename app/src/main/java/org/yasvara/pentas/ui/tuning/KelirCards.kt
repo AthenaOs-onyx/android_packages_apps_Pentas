@@ -4,6 +4,9 @@
  */
 package org.yasvara.pentas.ui.tuning
 
+import org.yasvara.pentas.ui.kit.HapticToken
+import org.yasvara.pentas.ui.kit.LocalPentasHaptics
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -164,23 +167,35 @@ private fun BandList(
                             translationY = if (lifted) dragY else 0f
                             if (lifted) { scaleX = 1.02f; scaleY = 1.02f }
                         },
-                    reorder = Modifier.pointerInput(i) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { dragging = i; dragY = 0f },
-                            onDragEnd = { drop() },
-                            onDragCancel = { drop() },
-                        ) { change, amount ->
-                            change.consume()
-                            val at = dragging ?: return@detectDragGesturesAfterLongPress
-                            dragY += amount.y
-                            val next = indices.getOrNull(indices.indexOf(at) + 1)
-                            val prev = indices.getOrNull(indices.indexOf(at) - 1)
-                            if (next != null && dragY > (heights[next] ?: 0) / 2f + gap) {
-                                dragY -= (heights[next] ?: 0) + gap
-                                swap(at, next)
-                            } else if (prev != null && -dragY > (heights[prev] ?: 0) / 2f + gap) {
-                                dragY += (heights[prev] ?: 0) + gap
-                                swap(at, prev)
+                    reorder = Modifier.let { mod ->
+                        val haptics = LocalPentasHaptics.current
+                        mod.pointerInput(i) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    dragging = i
+                                    dragY = 0f
+                                    haptics.play(HapticToken.ThumbGrab)
+                                },
+                                onDragEnd = {
+                                    haptics.play(HapticToken.EdgeSnap)
+                                    drop()
+                                },
+                                onDragCancel = { drop() },
+                            ) { change, amount ->
+                                change.consume()
+                                val at = dragging ?: return@detectDragGesturesAfterLongPress
+                                dragY += amount.y
+                                val next = indices.getOrNull(indices.indexOf(at) + 1)
+                                val prev = indices.getOrNull(indices.indexOf(at) - 1)
+                                if (next != null && dragY > (heights[next] ?: 0) / 2f + gap) {
+                                    dragY -= (heights[next] ?: 0) + gap
+                                    haptics.play(HapticToken.ChipSelect)
+                                    swap(at, next)
+                                } else if (prev != null && -dragY > (heights[prev] ?: 0) / 2f + gap) {
+                                    dragY += (heights[prev] ?: 0) + gap
+                                    haptics.play(HapticToken.ChipSelect)
+                                    swap(at, prev)
+                                }
                             }
                         }
                     },
@@ -233,6 +248,7 @@ private fun NodeCard(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(Kit.Gap),
     ) {
+        val haptics = LocalPentasHaptics.current
         Row(
             Modifier.fillMaxWidth()
                 .then(reorder)
@@ -241,6 +257,7 @@ private fun NodeCard(
                         onDragEnd = {
                             scope.launch {
                                 if (abs(swipe.value) > width * SWIPE_REMOVE) {
+                                    haptics.play(HapticToken.WarningAlert)
                                     swipe.animateTo(if (swipe.value > 0) width.toFloat() else -width.toFloat(), Kit.fast())
                                     onRemove()
                                     swipe.snapTo(0f)
@@ -256,7 +273,10 @@ private fun NodeCard(
                         scope.launch { swipe.snapTo(swipe.value + dx) }
                     }
                 }
-                .clickable(onClick = onExpand),
+                .clickable {
+                    haptics.play(if (!expanded) HapticToken.DrawerExpand else HapticToken.PanelDismiss)
+                    onExpand()
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

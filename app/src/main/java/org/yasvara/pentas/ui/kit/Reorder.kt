@@ -19,11 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -102,7 +100,7 @@ fun Modifier.floatingReorderItem(
     floatScale: Float = 1.08f,
     floatElevation: Dp = 12.dp,
 ): Modifier {
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalPentasHaptics.current
     val density = LocalDensity.current
     val crossPx = with(density) { crossAxisThreshold.toPx() }
     val latestIds by rememberUpdatedState(ids)
@@ -149,22 +147,31 @@ fun Modifier.floatingReorderItem(
                     state.lifted = false
                     state.dragX = 0f
                     state.dragY = 0f
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.play(HapticToken.ThumbGrab)
                 },
                 onDragEnd = {
                     val wasLifted = state.lifted
                     val crossTriggered = wasLifted && latestCrossDrop != null && abs(totalCross) >= crossPx
                     state.reset()
                     when {
-                        crossTriggered -> latestCrossDrop?.invoke()
-                        wasLifted -> latestCommit()
+                        crossTriggered -> {
+                            haptics.play(HapticToken.WarningAlert)
+                            latestCrossDrop?.invoke()
+                        }
+                        wasLifted -> {
+                            haptics.play(HapticToken.EdgeSnap)
+                            latestCommit()
+                        }
                         else -> latestLongTap?.invoke()
                     }
                 },
                 onDragCancel = {
                     val wasLifted = state.lifted
                     state.reset()
-                    if (wasLifted) latestCommit()
+                    if (wasLifted) {
+                        haptics.play(HapticToken.EdgeSnap)
+                        latestCommit()
+                    }
                 },
             ) { change, amount ->
                 change.consume()
@@ -196,24 +203,26 @@ fun Modifier.floatingReorderItem(
                 if (nextId != null && nextSpan > 0 && primary > nextSpan / 2f + state.gapPx) {
                     if (state.horizontal) state.dragX -= (nextSpan + state.gapPx) else state.dragY -= (nextSpan + state.gapPx)
                     latestSwap(index, index + 1)
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    haptics.play(HapticToken.ChipSelect)
                     edgeTicks = 0
                 } else if (prevId != null && prevSpan > 0 && primary < -(prevSpan / 2f + state.gapPx)) {
                     if (state.horizontal) state.dragX += (prevSpan + state.gapPx) else state.dragY += (prevSpan + state.gapPx)
                     latestSwap(index, index - 1)
-                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    haptics.play(HapticToken.ChipSelect)
                     edgeTicks = 0
                 } else if (latestEdge != null) {
                     val mySpan = (state.spans[id] ?: 60).toFloat()
                     if (nextId == null && primary > mySpan * 0.65f) {
                         if (++edgeTicks >= 12) {
                             edgeTicks = 0
+                            haptics.play(HapticToken.BoundaryLimit)
                             latestEdge?.invoke(1)
                             if (state.horizontal) state.dragX = 0f else state.dragY = 0f
                         }
                     } else if (prevId == null && primary < -mySpan * 0.65f) {
                         if (++edgeTicks >= 12) {
                             edgeTicks = 0
+                            haptics.play(HapticToken.BoundaryLimit)
                             latestEdge?.invoke(-1)
                             if (state.horizontal) state.dragX = 0f else state.dragY = 0f
                         }
