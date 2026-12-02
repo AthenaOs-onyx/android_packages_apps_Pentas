@@ -74,22 +74,58 @@ kapt {
     correctErrorTypes = true
 }
 
-// Hidden platform APIs and Soong-only libs, taken from the ROM's out/ tree
-// (override with -Pyasvara.out=/path/to/out). framework.jar must precede
-// android.jar so its hidden members resolve.
-val romOut = file(providers.gradleProperty("yasvara.out").getOrElse("${rootDir}/../../../out"))
-val romJars = listOf(
-    "frameworks/base/framework/android_common/turbine-combined/framework.jar",
-    "frameworks/base/packages/SettingsLib/DisplayUtils/SettingsLibDisplayUtils/android_common/turbine/SettingsLibDisplayUtils.jar",
-    "packages/apps/Rekam/rekam-controls/android_common/kotlin_headers/rekam-controls.jar",
-    "packages/apps/Rekam/rekam-client/android_common/kotlin_headers/rekam-client.jar",
-    "packages/apps/Rekam/rekam-client/android_common/javac/rekam-client.jar",
-    "vendor/yasvara/pantau/aidl/yasvara.pantau-java/android_common/turbine/yasvara.pantau-java.jar",
-).map { romOut.resolve("soong/.intermediates/$it") }.filter { it.exists() }
+// Resolve Yasvara App SDK:
+// 1. Explicit -Pyasvara.sdk.dir=<path>
+// 2. Local workspace export (../../../work/yasvara-app-sdk/stage) unless -Pyasvara.sdk.standalone=true
+// 3. Auto-download release archive from GitHub Releases (cached in .yasvara-sdk/<tag>)
+val sdkStandalone = providers.gradleProperty("yasvara.sdk.standalone").orNull?.toBoolean() == true
+val sdkTag = providers.gradleProperty("yasvaraSdkTag").getOrElse("sdk-17.0")
+val sdkRepo = providers.gradleProperty("yasvaraSdkRepo").getOrElse("Yasvara/android_vendor_yasvara")
+val explicitSdkDir = providers.gradleProperty("yasvara.sdk.dir").orNull?.let { file(it) }
+val localStageDir = rootDir.resolve("../../../work/yasvara-app-sdk/stage")
+val cachedSdkDir = rootDir.resolve(".yasvara-sdk/$sdkTag")
+
+val sdkDir: File = when {
+    explicitSdkDir != null -> explicitSdkDir
+    !sdkStandalone && localStageDir.resolve("manifest.json").isFile -> localStageDir
+    else -> {
+        if (!cachedSdkDir.resolve("manifest.json").isFile) {
+            cachedSdkDir.mkdirs()
+            val archive = cachedSdkDir.resolve("yasvara-app-sdk.tar.zst")
+            val url = "https://github.com/$sdkRepo/releases/download/$sdkTag/yasvara-app-sdk.tar.zst"
+            logger.lifecycle("Downloading Yasvara App SDK ($sdkTag) from $url ...")
+            val dl = ProcessBuilder("curl", "-fSL", "--retry", "3", "-o", archive.absolutePath, url)
+                .inheritIO().start().waitFor()
+            check(dl == 0) { "Failed to download Yasvara App SDK from $url (exit $dl)" }
+            val ex = ProcessBuilder("tar", "--zstd", "-xf", archive.absolutePath, "-C", cachedSdkDir.absolutePath)
+                .inheritIO().start().waitFor()
+            check(ex == 0) { "Failed to extract ${archive.absolutePath} (exit $ex)" }
+            archive.delete()
+        }
+        cachedSdkDir
+    }
+}
+
+val frameworkStubJar = sdkDir.resolve("stubs/framework.jar")
+check(frameworkStubJar.isFile) { "Missing ${frameworkStubJar.absolutePath} in Yasvara App SDK" }
+
+val pentasSdkJars = listOf(
+    "libs/SettingsLibDisplayUtils.jar",
+    "libs/rekam-core.jar",
+    "libs/rekam-client.jar",
+    "libs/rekam-client-java.jar",
+    "libs/yasvara.pantau-java.jar",
+).map { sdkDir.resolve(it) }.filter { it.isFile }
+
+val pentasSdkAars = listOf(
+    "aars/rekam-controls.aar",
+).map { sdkDir.resolve(it) }.filter { it.isFile }
 
 dependencies {
     compileOnly(fileTree(mapOf("dir" to "../system_libs", "include" to listOf("*.jar"))))
-    compileOnly(files(romJars))
+    compileOnly(files(frameworkStubJar))
+    implementation(files(pentasSdkJars))
+    implementation(files(pentasSdkAars))
     implementation("androidx.activity:activity-compose:1.12.2")
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.compose.material3:material3:1.5.0-alpha16")
@@ -109,12 +145,12 @@ dependencies {
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     doFirst {
         val prev = libraries.from.toList()
-        libraries.setFrom(romJars, prev)
+        libraries.setFrom(frameworkStubJar, prev)
     }
 }
 
 tasks.withType<JavaCompile>().configureEach {
     doFirst {
-        classpath = files(romJars) + classpath
+        classpath = files(frameworkStubJar) + classpath
     }
 }
